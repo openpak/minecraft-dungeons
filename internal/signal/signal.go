@@ -36,6 +36,11 @@ import (
 	"github.com/openpak/minecraft-dungeons/internal/ws"
 )
 
+// MaxAliasesPerSocket limits how many additional aliases a socket may register via frame sender fields.
+const MaxAliasesPerSocket = 4
+
+const maxAliasLen = 128
+
 // Relay is the signaling server.
 type Relay struct {
 	Log        *slog.Logger
@@ -46,6 +51,13 @@ type Relay struct {
 
 	mu    sync.Mutex
 	socks map[string]*sock // id or alias -> socket
+}
+
+func (r *Relay) log() *slog.Logger {
+	if r.Log != nil {
+		return r.Log
+	}
+	return slog.Default()
 }
 
 type sock struct {
@@ -89,24 +101,21 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	for i := range protos {
 		protos[i] = strings.TrimSpace(protos[i])
 	}
-	c, err := ws.Accept(w, req, protos...)
-	if err != nil {
-		r.Log.Warn("signal: not a websocket", "path", redact.Text(req.URL.Path))
-		return
-	}
-	s := &sock{id: id, c: c, names: []string{id}}
+	s := &sock{id: id, names: []string{id}}
 	r.mu.Lock()
 	if r.socks == nil {
 		r.socks = map[string]*sock{}
 	}
+	if r.socks[id] != nil {
+		r.mu.Unlock()
+		r.log().Warn("signal: duplicate live id rejected", "id", id, "remote", req.RemoteAddr)
+		http.Error(w, "id already connected", http.StatusConflict)
+		return
+	}
 	r.socks[id] = s
 	r.mu.Unlock()
-	r.Log.Info("signal connected", "id", id, "path", redact.Text(req.URL.Path), "query", redact.Text(req.URL.RawQuery),
-		"headers", redact.HeaderNames(req.Header), "protocol", c.Protocol, "remote", c.RemoteAddr().String())
-	stop := make(chan struct{})
-	defer func() {
-		close(stop)
-		c.Close()
+
+	release := func() {
 		r.mu.Lock()
 		for _, n := range s.names {
 			if r.socks[n] == s {
@@ -114,7 +123,25 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			}
 		}
 		r.mu.Unlock()
-		r.Log.Info("signal disconnected", "id", id)
+	}
+
+	c, err := ws.Accept(w, req, protos...)
+	if err != nil {
+		release()
+		r.log().Warn("signal: not a websocket", "path", redact.Text(req.URL.Path))
+		return
+	}
+	r.mu.Lock()
+	s.c = c
+	r.mu.Unlock()
+	r.log().Info("signal connected", "id", id, "path", redact.Text(req.URL.Path), "query", redact.Text(req.URL.RawQuery),
+		"headers", redact.HeaderNames(req.Header), "protocol", c.Protocol, "remote", c.RemoteAddr().String())
+	stop := make(chan struct{})
+	defer func() {
+		close(stop)
+		c.Close()
+		release()
+		r.log().Info("signal disconnected", "id", id)
 	}()
 	go func() {
 		t := time.NewTicker(30 * time.Second)
@@ -132,7 +159,7 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}()
 	if hello := r.hello(id); hello != nil {
 		c.WriteText(hello)
-		r.Log.Info("signal hello sent", "id", id, "frame", Scrub(hello))
+		r.log().Info("signal hello sent", "id", id, "frame", Scrub(hello))
 	}
 	for {
 		op, msg, err := c.Read()
@@ -184,12 +211,12 @@ func field(m map[string]any, keys ...string) string {
 func (r *Relay) handle(s *sock, op int, msg []byte) {
 	var m map[string]any
 	if op != ws.OpText || json.Unmarshal(msg, &m) != nil {
-		r.Log.Info("signal frame", "from", s.id, "op", op, "json", false, "frame", Scrub(msg))
+		r.log().Info("signal frame", "from", s.id, "op", op, "json", false, "frame", Scrub(msg))
 		return
 	}
-	if name := field(m, "From", "from", "NetworkId", "networkId"); name != "" && name != s.id {
+	if name := field(m, "From", "from", "NetworkId", "networkId"); name != "" && name != s.id && len(name) <= maxAliasLen {
 		r.mu.Lock()
-		if r.socks[name] == nil {
+		if _, exists := r.socks[name]; !exists && len(s.names)-1 < MaxAliasesPerSocket {
 			r.socks[name] = s
 			s.names = append(s.names, name)
 		}
@@ -202,17 +229,21 @@ func (r *Relay) handle(s *sock, op int, msg []byte) {
 	}
 	r.mu.Lock()
 	dst := r.socks[to]
+	var dstConn *ws.Conn
+	if dst != nil && dst != s {
+		dstConn = dst.c
+	}
 	r.mu.Unlock()
 	forwarded := false
-	if to != "" && dst != nil && dst != s {
+	if to != "" && dstConn != nil {
 		m["From"] = s.id
 		if _, ok := m["from"]; ok {
 			m["from"] = s.id
 		}
 		b, _ := json.Marshal(m)
-		forwarded = dst.c.WriteText(b) == nil
+		forwarded = dstConn.WriteText(b) == nil
 	}
-	r.Log.Info("signal frame", "from", s.id, "to", to, "forwarded", forwarded, "keys", fmt.Sprint(keys), "frame", Scrub(msg))
+	r.log().Info("signal frame", "from", s.id, "to", to, "forwarded", forwarded, "keys", fmt.Sprint(keys), "frame", Scrub(msg))
 }
 
 // Live is the number of connected sockets.
@@ -221,7 +252,9 @@ func (r *Relay) Live() int {
 	defer r.mu.Unlock()
 	seen := map[*sock]bool{}
 	for _, s := range r.socks {
-		seen[s] = true
+		if s != nil && s.c != nil {
+			seen[s] = true
+		}
 	}
 	return len(seen)
 }

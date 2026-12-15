@@ -3,6 +3,12 @@
 Generated from git history on 2026-09-15. `git log` stays the source
 of truth; this file is the readable summary.
 
+## v0.1.2 — 2026-12-15
+
+- **`internal/signal`**: reject duplicate WebSocket connections claiming an already-live socket ID with HTTP 409 Conflict instead of overwriting and hijacking the active socket, and enforce ownership checks on disconnect cleanup.
+- **`internal/signal`**: cap per-socket frame alias registrations (`MaxAliasesPerSocket = 4`) and prevent overwriting aliases or primary IDs owned by other live sockets.
+- **Tests**: added unit and `-race` tests covering duplicate live socket rejection, disconnect ownership checks, and alias cap/non-overwrite enforcement.
+
 ## v0.1.1 — 2026-11-04
 
 - docs: README + protocol + deploy only; PRDs move to openpak/prds
