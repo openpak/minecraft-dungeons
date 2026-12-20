@@ -21,13 +21,13 @@ go build -o dungeonsd ./cmd/dungeonsd
 | `DUNGEONS_API_ADDR` | `:23520` | API + Spicewood VEX HTTP/WebSocket listener |
 | `DUNGEONS_SIGNAL_ADDR` | `:23521` | Minecraft Dungeons 1 WebRTC signaling websocket listener |
 | `DUNGEONS_HEALTH_ADDR` | `:23522` | `/health`, `/healthz`, `/seen`, and `DELETE /internal/accounts/{id}/data` |
-| `DUNGEONS_DATABASE_URL` | *(empty = in-memory)* | PostgreSQL DSN (schema `spicewood` for Minecraft Dungeons II characters & claimed codes) |
+| `DUNGEONS_DATABASE_URL` | *(empty = in-memory)* | PostgreSQL DSN (schemas `mcd1` for Dungeons 1 LiveOps and `spicewood` for Dungeons II characters & claimed codes) |
 | `DUNGEONS_STORAGE_DIR` | *(empty = in-memory)* | Persistent signing key (`spicewood.key`) + character save blobs (`blobs/`) |
 | `PLAYFAB_INTERNAL_URL` | `http://openpak-playfab:22651` | `openpak/playfab` internal entity token verification (`83156`) |
 | `PLAYFAB_INTERNAL_KEY` / `_FILE` | falls back to `NX_INTERNAL_KEY` | `X-Internal-Key` for `openpak/playfab` |
 | `XBL_INTERNAL_URL` | `http://openpak-xbl:23513` | `openpak/xbl` internal XSTS verification |
 | `XBL_INTERNAL_KEY` / `_FILE` | falls back to `WEBSITE_INTERNAL_KEY` | `X-Internal-Key` for `openpak/xbl` |
-| `REWARDS_EVENTS_URL` / `REWARDS_EVENTS_KEY[_FILE]` | unset | OpenPak Rewards events & `minecraft-dungeons-2` cosmetics inventory |
+| `REWARDS_EVENTS_URL` / `REWARDS_EVENTS_KEY[_FILE]` | unset | OpenPak Rewards events & `minecraft-dungeons` / `minecraft-dungeons-2` cosmetics inventory |
 | `DUNGEONS2_GAME_SERVER_ADDR` / `DUNGEONS2_GAME_SERVER_REGION` | unset / `WestEurope` | Optional dedicated UE5 Spicewood server `ip:port` (`GamePort` UDP) |
 | `DUNGEONS2_S2S_SECRET` / `_FILE` | unset | S2S secret for dedicated server control plane |
 | `DUNGEONS2_PUBLIC_HOST` | request `Host` | Optional public hostname override for SAS/WebSocket URLs |
@@ -53,5 +53,6 @@ plain HTTP inside the pod network.
 ## Account erasure
 
 `DELETE /internal/accounts/{account_id}/data` with `Authorization: Bearer <ACCOUNT_ERASE_KEY>` on `:23522` (container network
-only, never routed publicly) removes all `spicewood.characters`, `spicewood.claimed_codes`, disk save blobs, active party
-memberships, and live WebSocket connections for the account. Reply: `{"service":"minecraft-dungeons","rows":N}`.
+only, never routed publicly) removes all `mcd1.progress`, `mcd1.claimed_rewards`, `mcd1.completed_trials`,
+`spicewood.characters`, `spicewood.claimed_codes`, disk save blobs, active party memberships, and live WebSocket
+connections for the account. Reply: `{"service":"minecraft-dungeons","rows":N}`.

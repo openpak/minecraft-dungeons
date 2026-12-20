@@ -43,11 +43,12 @@ const maxAliasLen = 128
 
 // Relay is the signaling server.
 type Relay struct {
-	Log        *slog.Logger
-	HelloFile  string // optional template sent on connect
-	TURNSecret string
-	TURNURLs   []string
-	TURNTTL    time.Duration
+	Log           *slog.Logger
+	HelloFile     string // optional template sent on connect (JSON mode only)
+	TURNSecret    string
+	TURNURLs      []string
+	TURNTTL       time.Duration
+	OnCoopConnect func(fromUser, toTarget string)
 
 	mu    sync.Mutex
 	socks map[string]*sock // id or alias -> socket
@@ -61,9 +62,13 @@ func (r *Relay) log() *slog.Logger {
 }
 
 type sock struct {
-	id    string
-	c     *ws.Conn
-	names []string
+	id         string
+	c          *ws.Conn
+	names      []string
+	xmppAuthed bool
+	xmppUser   string
+	xmppDomain string
+	xmppJID    string
 }
 
 func randomID() string {
@@ -92,6 +97,7 @@ var icePwd = regexp.MustCompile(`(a=ice-pwd:)\S+`)
 // Scrub redacts a signaling frame for the log.
 func Scrub(b []byte) string {
 	s := icePwd.ReplaceAllString(string(b), "${1}<redacted>")
+	s = scrubXMPP(s)
 	return redact.Body([]byte(s))
 }
 
@@ -157,9 +163,11 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			}
 		}
 	}()
-	if hello := r.hello(id); hello != nil {
-		c.WriteText(hello)
-		r.log().Info("signal hello sent", "id", id, "frame", Scrub(hello))
+	if !strings.EqualFold(c.Protocol, "xmpp") {
+		if hello := r.hello(id); hello != nil {
+			c.WriteText(hello)
+			r.log().Info("signal hello sent", "id", id, "frame", Scrub(hello))
+		}
 	}
 	for {
 		op, msg, err := c.Read()
@@ -209,6 +217,10 @@ func field(m map[string]any, keys ...string) string {
 }
 
 func (r *Relay) handle(s *sock, op int, msg []byte) {
+	if op == ws.OpText && (strings.EqualFold(s.c.Protocol, "xmpp") || isXMLFrame(msg)) {
+		r.handleXMPP(s, msg)
+		return
+	}
 	var m map[string]any
 	if op != ws.OpText || json.Unmarshal(msg, &m) != nil {
 		r.log().Info("signal frame", "from", s.id, "op", op, "json", false, "frame", Scrub(msg))

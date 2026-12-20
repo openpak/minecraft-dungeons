@@ -1,0 +1,329 @@
+package dungeons1
+
+import (
+	"fmt"
+	"time"
+)
+
+// GameID is the OpenPak Rewards game identifier for Minecraft Dungeons.
+const GameID = "minecraft-dungeons"
+
+// GameConfig returns the GET /dungeons/config/game adventure points payload.
+func GameConfig() map[string]any {
+	return map[string]any{
+		"data": map[string]any{
+			"version":   1,
+			"id":        "dungeons-liveops-v1",
+			"namespace": "DUNGEONS",
+			"adventurePointsConfiguration": map[string]any{
+				"rewardSources": []map[string]any{
+					{
+						"type":         "MissionCompleted",
+						"filterParts":  []string{},
+						"scoreGranted": 250,
+						"perCompleted": 1,
+						"useFormula":   false,
+					},
+					{
+						"type":         "DailyTrialCompleted",
+						"filterParts":  []string{},
+						"scoreGranted": 500,
+						"perCompleted": 1,
+						"useFormula":   false,
+					},
+					{
+						"type":         "TowerFloorCompleted",
+						"filterParts":  []string{},
+						"scoreGranted": 150,
+						"perCompleted": 1,
+						"useFormula":   false,
+					},
+					{
+						"type":         "WeeklyChallengeCompleted",
+						"filterParts":  []string{},
+						"scoreGranted": 1000,
+						"perCompleted": 1,
+						"useFormula":   false,
+					},
+				},
+				"rewardMultipliers": []map[string]any{
+					{
+						"type": "Difficulty",
+						"ladder": []map[string]any{
+							{"part": "Default", "multiplier": 1.0, "bonus": 0},
+							{"part": "Adventure", "multiplier": 1.5, "bonus": 50},
+							{"part": "Apocalypse", "multiplier": 2.0, "bonus": 150},
+						},
+					},
+				},
+			},
+		},
+	}
+}
+
+// SeasonReward defines one tier entry in a seasonal Adventure Hub ladder.
+type SeasonReward struct {
+	RewardID string `json:"rewardId"`
+	Type     string `json:"type"`
+	ItemID   string `json:"itemId,omitempty"`
+	Value    string `json:"value,omitempty"`
+}
+
+// SeasonTier defines an AP threshold and its free/paid rewards.
+type SeasonTier struct {
+	APRequired int64
+	Free       []SeasonReward
+	Paid       []SeasonReward
+}
+
+// SeasonDefinition holds a seasonal Adventure Hub configuration.
+type SeasonDefinition struct {
+	Name            string
+	DisplayName     string
+	Type            string // Season1 | Season2 | Season3
+	EntitlementName string
+	Tiers           []SeasonTier
+}
+
+func cosmeticReward(season, tag string) SeasonReward {
+	return SeasonReward{
+		RewardID: season + ":" + tag,
+		Type:     "Cosmetic",
+		ItemID:   tag,
+		Value:    tag,
+	}
+}
+
+// Seasons lists Season 1 (Cloudy Climb), Season 2 (Luminous Night), and
+// Season 3 (Fauna Faire) with their verified v1.17.0.0 game_dungeons_s0* tags.
+var Seasons = []SeasonDefinition{
+	{
+		Name:            "Season1",
+		DisplayName:     "Cloudy Climb",
+		Type:            "Season1",
+		EntitlementName: "game_dungeons_adventure_pass_season_1",
+		Tiers: []SeasonTier{
+			{APRequired: 500, Free: []SeasonReward{cosmeticReward("s01", "game_dungeons_s01_free_cape_01")}, Paid: []SeasonReward{cosmeticReward("s01", "game_dungeons_s01_premium_cape_01")}},
+			{APRequired: 1000, Free: []SeasonReward{cosmeticReward("s01", "game_dungeons_s01_free_pet_01")}, Paid: []SeasonReward{cosmeticReward("s01", "game_dungeons_s01_premium_pet_01")}},
+			{APRequired: 1500, Free: []SeasonReward{cosmeticReward("s01", "game_dungeons_s01_free_skin_01")}, Paid: []SeasonReward{cosmeticReward("s01", "game_dungeons_s01_premium_skin_01")}},
+			{APRequired: 2000, Free: []SeasonReward{cosmeticReward("s01", "game_dungeons_s01_free_emote_01")}, Paid: []SeasonReward{cosmeticReward("s01", "game_dungeons_s01_premium_emote_01")}},
+			{APRequired: 2500, Free: []SeasonReward{cosmeticReward("s01", "game_dungeons_s01_free_healing_01")}, Paid: []SeasonReward{cosmeticReward("s01", "game_dungeons_s01_premium_healing_01")}},
+			{APRequired: 3000, Free: []SeasonReward{cosmeticReward("s01", "game_dungeons_s01_free_pet_02")}, Paid: []SeasonReward{cosmeticReward("s01", "game_dungeons_s01_premium_cape_02")}},
+			{APRequired: 4000, Free: []SeasonReward{cosmeticReward("s01", "game_dungeons_s01_free_skin_02")}, Paid: []SeasonReward{cosmeticReward("s01", "game_dungeons_s01_premium_pet_02")}},
+			{APRequired: 5000, Free: []SeasonReward{cosmeticReward("s01", "game_dungeons_s01_free_pet_03")}, Paid: []SeasonReward{cosmeticReward("s01", "game_dungeons_s01_premium_skin_02")}},
+		},
+	},
+	{
+		Name:            "Season2",
+		DisplayName:     "Luminous Night",
+		Type:            "Season2",
+		EntitlementName: "game_dungeons_adventure_pass_season_2",
+		Tiers: []SeasonTier{
+			{APRequired: 500, Free: []SeasonReward{cosmeticReward("s02", "game_dungeons_s02_free_cape_01")}, Paid: []SeasonReward{cosmeticReward("s02", "game_dungeons_s02_premium_cape_01")}},
+			{APRequired: 1000, Free: []SeasonReward{cosmeticReward("s02", "game_dungeons_s02_free_pet_01")}, Paid: []SeasonReward{cosmeticReward("s02", "game_dungeons_s02_premium_pet_01")}},
+			{APRequired: 1500, Free: []SeasonReward{cosmeticReward("s02", "game_dungeons_s02_free_skin_01")}, Paid: []SeasonReward{cosmeticReward("s02", "game_dungeons_s02_premium_skin_01")}},
+			{APRequired: 2000, Free: []SeasonReward{cosmeticReward("s02", "game_dungeons_s02_free_emote_01")}, Paid: []SeasonReward{cosmeticReward("s02", "game_dungeons_s02_premium_emote_01")}},
+			{APRequired: 2500, Free: []SeasonReward{cosmeticReward("s02", "game_dungeons_s02_free_healing_01")}, Paid: []SeasonReward{cosmeticReward("s02", "game_dungeons_s02_premium_healing_01")}},
+			{APRequired: 3000, Free: []SeasonReward{cosmeticReward("s02", "game_dungeons_s02_free_pet_02")}, Paid: []SeasonReward{cosmeticReward("s02", "game_dungeons_s02_premium_cape_02")}},
+			{APRequired: 4000, Free: []SeasonReward{cosmeticReward("s02", "game_dungeons_s02_free_skin_02")}, Paid: []SeasonReward{cosmeticReward("s02", "game_dungeons_s02_premium_pet_02")}},
+			{APRequired: 5000, Free: []SeasonReward{cosmeticReward("s02", "game_dungeons_s02_free_pet_03")}, Paid: []SeasonReward{cosmeticReward("s02", "game_dungeons_s02_premium_skin_02")}},
+		},
+	},
+	{
+		Name:            "Season3",
+		DisplayName:     "Fauna Faire",
+		Type:            "Season3",
+		EntitlementName: "game_dungeons_adventure_pass_season_3",
+		Tiers: []SeasonTier{
+			{APRequired: 500, Free: []SeasonReward{cosmeticReward("s03", "game_dungeons_s03_free_cape_01")}, Paid: []SeasonReward{cosmeticReward("s03", "game_dungeons_s03_premium_cape_01")}},
+			{APRequired: 1000, Free: []SeasonReward{cosmeticReward("s03", "game_dungeons_s03_free_pet_01")}, Paid: []SeasonReward{cosmeticReward("s03", "game_dungeons_s03_premium_pet_01")}},
+			{APRequired: 1500, Free: []SeasonReward{cosmeticReward("s03", "game_dungeons_s03_free_skin_01")}, Paid: []SeasonReward{cosmeticReward("s03", "game_dungeons_s03_premium_skin_01")}},
+			{APRequired: 2000, Free: []SeasonReward{cosmeticReward("s03", "game_dungeons_s03_free_emote_01")}, Paid: []SeasonReward{cosmeticReward("s03", "game_dungeons_s03_premium_emote_01")}},
+			{APRequired: 2500, Free: []SeasonReward{cosmeticReward("s03", "game_dungeons_s03_free_healing_01")}, Paid: []SeasonReward{cosmeticReward("s03", "game_dungeons_s03_premium_healing_01")}},
+			{APRequired: 3000, Free: []SeasonReward{cosmeticReward("s03", "game_dungeons_s03_free_pet_02")}, Paid: []SeasonReward{cosmeticReward("s03", "game_dungeons_s03_premium_cape_02")}},
+			{APRequired: 4000, Free: []SeasonReward{cosmeticReward("s03", "game_dungeons_s03_free_skin_02")}, Paid: []SeasonReward{cosmeticReward("s03", "game_dungeons_s03_premium_pet_02")}},
+			{APRequired: 5000, Free: []SeasonReward{cosmeticReward("s03", "game_dungeons_s03_free_pet_03")}, Paid: []SeasonReward{cosmeticReward("s03", "game_dungeons_s03_premium_skin_02")}},
+		},
+	},
+}
+
+// SeasonsConfig builds GET /dungeons/config/seasons with all 3 seasonal
+// adventures permanently open.
+func SeasonsConfig(now time.Time) map[string]any {
+	start := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339)
+	end := now.UTC().AddDate(5, 0, 0).Format(time.RFC3339)
+	configs := make([]map[string]any, 0, len(Seasons))
+	for _, s := range Seasons {
+		ladder := make([]map[string]any, 0, len(s.Tiers))
+		for _, t := range s.Tiers {
+			ladder = append(ladder, map[string]any{
+				"apRequired": t.APRequired,
+				"rewards": map[string]any{
+					"free": t.Free,
+					"paid": t.Paid,
+				},
+			})
+		}
+		configs = append(configs, map[string]any{
+			"name":                  s.Name,
+			"displayName":           s.DisplayName,
+			"type":                  s.Type,
+			"startTime":             start,
+			"endTime":               end,
+			"seasonEntitlementName": s.EntitlementName,
+			"rewardLadder":          ladder,
+		})
+	}
+	return map[string]any{"configs": configs}
+}
+
+// Challenges builds GET /dungeons/challenges for the current ISO week.
+func Challenges(now time.Time) map[string]any {
+	now = now.UTC()
+	year, week := now.ISOWeek()
+	// Start of current ISO week (Monday 00:00 UTC)
+	weekday := int(now.Weekday())
+	if weekday == 0 {
+		weekday = 7
+	}
+	weekStart := time.Date(now.Year(), now.Month(), now.Day()-(weekday-1), 0, 0, 0, 0, time.UTC)
+	weekEnd := weekStart.AddDate(0, 0, 7)
+	prefix := fmt.Sprintf("openpak-%04d-w%02d", year, week)
+	return map[string]any{
+		"namespace": "DUNGEONS",
+		"challenges": []map[string]any{
+			{
+				"id":             prefix + "-missions",
+				"name":           "Dungeon Delver",
+				"descriptionKey": "weekly_complete_missions",
+				"type":           "Weekly",
+				"startTime":      weekStart.Format(time.RFC3339),
+				"endTime":        weekEnd.Format(time.RFC3339),
+				"objectives": []map[string]any{
+					{"progressName": "missionsCompleted", "filterParts": []string{}, "requiredScore": 3},
+				},
+				"rewards": []map[string]any{
+					{"id": prefix + "-missions-ap", "type": "Adventure_Points", "value": "1000"},
+				},
+			},
+			{
+				"id":             prefix + "-mobs",
+				"name":           "Arch-Illager's Bane",
+				"descriptionKey": "weekly_defeat_mobs",
+				"type":           "Weekly",
+				"startTime":      weekStart.Format(time.RFC3339),
+				"endTime":        weekEnd.Format(time.RFC3339),
+				"objectives": []map[string]any{
+					{"progressName": "mobsKilled", "filterParts": []string{}, "requiredScore": 250},
+				},
+				"rewards": []map[string]any{
+					{"id": prefix + "-mobs-ap", "type": "Adventure_Points", "value": "1000"},
+				},
+			},
+			{
+				"id":             prefix + "-trials",
+				"name":           "Trial Seeker",
+				"descriptionKey": "weekly_daily_trials",
+				"type":           "Weekly",
+				"startTime":      weekStart.Format(time.RFC3339),
+				"endTime":        weekEnd.Format(time.RFC3339),
+				"objectives": []map[string]any{
+					{"progressName": "dailyTrialsCompleted", "filterParts": []string{}, "requiredScore": 2},
+				},
+				"rewards": []map[string]any{
+					{"id": prefix + "-trials-ap", "type": "Adventure_Points", "value": "1500"},
+				},
+			},
+		},
+	}
+}
+
+type trialMission struct {
+	Mission      string
+	MissionGroup string
+	Theme        string
+}
+
+var trialRotation = []trialMission{
+	{"creeperwoods", "Mainland", "daily"},
+	{"soggyswamp", "Mainland", "daily"},
+	{"pumpkinpastures", "Mainland", "daily"},
+	{"cacticanyon", "Mainland", "daily"},
+	{"redstonemines", "Mainland", "daily"},
+	{"fieryforge", "Mainland", "daily"},
+	{"deserttemple", "Mainland", "daily"},
+	{"highblockhalls", "Mainland", "daily"},
+	{"obsidianpinnacle", "Mainland", "daily"},
+}
+
+// DailyTrials builds GET /trials/open/game/{game}/ and /trials/game/{game}/.
+func DailyTrials(now time.Time, completed map[string]bool) map[string]any {
+	now = now.UTC()
+	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	dayEnd := dayStart.Add(24 * time.Hour)
+	dayKey := dayStart.Format("2006-01-02")
+	dayIndex := int(dayStart.Unix() / 86400)
+
+	trials := make([]map[string]any, 0, 3)
+	for slot := 0; slot < 3; slot++ {
+		m := trialRotation[(dayIndex+slot*3)%len(trialRotation)]
+		id := fmt.Sprintf("openpak-trial-%s-%d", dayKey, slot+1)
+		trials = append(trials, map[string]any{
+			"id":             id,
+			"type":           "daily",
+			"startDate":      dayStart.Format(time.RFC3339),
+			"endDate":        dayEnd.Format(time.RFC3339),
+			"completed":      completed[id],
+			"mission":        m.Mission,
+			"extraChallenge": slot == 2,
+			"missionGroup":   m.MissionGroup,
+			"theme":          m.Theme,
+			"rules":          []map[string]any{},
+		})
+	}
+	return map[string]any{"trials": trials}
+}
+
+// TowerConfig builds GET /dungeons/config/tower for the current ISO week.
+func TowerConfig(now time.Time) map[string]any {
+	now = now.UTC()
+	year, week := now.ISOWeek()
+	weekday := int(now.Weekday())
+	if weekday == 0 {
+		weekday = 7
+	}
+	weekStart := time.Date(now.Year(), now.Month(), now.Day()-(weekday-1), 0, 0, 0, 0, time.UTC)
+	weekEnd := weekStart.AddDate(0, 0, 7)
+	id := fmt.Sprintf("openpak-tower-%04d-w%02d", year, week)
+	return map[string]any{
+		"data": map[string]any{
+			"id":         id,
+			"activeFrom": weekStart.Format(time.RFC3339),
+			"activeTo":   weekEnd.Format(time.RFC3339),
+			"config": map[string]any{
+				"seed":   year*100 + week,
+				"floors": 30,
+			},
+		},
+	}
+}
+
+// TowerMobGroups builds GET /dungeons/config/tower/mobgroups.
+func TowerMobGroups(now time.Time) map[string]any {
+	now = now.UTC()
+	year, week := now.ISOWeek()
+	weekday := int(now.Weekday())
+	if weekday == 0 {
+		weekday = 7
+	}
+	weekStart := time.Date(now.Year(), now.Month(), now.Day()-(weekday-1), 0, 0, 0, 0, time.UTC)
+	weekEnd := weekStart.AddDate(0, 0, 7)
+	return map[string]any{
+		"data": map[string]any{
+			"id":         fmt.Sprintf("openpak-mobgroups-%04d-w%02d", year, week),
+			"activeFrom": weekStart.Format(time.RFC3339),
+			"activeTo":   weekEnd.Format(time.RFC3339),
+			"mobgroups":  []map[string]any{},
+		},
+	}
+}

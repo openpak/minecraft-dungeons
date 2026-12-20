@@ -1,0 +1,225 @@
+package dungeons1
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/openpak/minecraft-dungeons/internal/spicewood"
+)
+
+type fakeVerifier struct {
+	id *spicewood.Identity
+}
+
+func (f *fakeVerifier) VerifyPlayFabEntity(_ context.Context, tok string) (*spicewood.Identity, error) {
+	if tok == "good-pf" {
+		cp := *f.id
+		return &cp, nil
+	}
+	return nil, errors.New("bad pf token")
+}
+
+func (f *fakeVerifier) VerifyXBL(_ context.Context, tok string) (*spicewood.Identity, error) {
+	if strings.Contains(tok, "good-xbl") {
+		cp := *f.id
+		return &cp, nil
+	}
+	return nil, errors.New("bad xbl token")
+}
+
+type fakeInv struct {
+	refs []string
+}
+
+func (f *fakeInv) OwnedGameRefs(_ context.Context, _ string) ([]string, error) {
+	return f.refs, nil
+}
+
+func newTestHandler(t *testing.T) *Handler {
+	t.Helper()
+	store, err := OpenStore(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := spicewood.OpenSigner("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Handler{
+		Log:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Store:  store,
+		Signer: signer,
+		Verifier: &fakeVerifier{id: &spicewood.Identity{
+			AccountID:   "acct-mcd1-test",
+			ProfileID:   "prof-mcd1-test",
+			XUID:        "2535400000000001",
+			DisplayName: "SwitchTest",
+			Platform:    "SWITCH",
+		}},
+		Inventory: &fakeInv{refs: []string{
+			"game_dungeons_anniversary2022_cape",
+			"game_dungeons_spooky2_pet1",
+		}},
+		Now: func() time.Time { return time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC) },
+	}
+}
+
+func doJSON(t *testing.T, h http.Handler, method, path, auth string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	var r io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		r = bytes.NewReader(b)
+	}
+	req := httptest.NewRequest(method, "https://api.minecraftservices.com"+path, r)
+	if auth != "" {
+		req.Header.Set("Authorization", auth)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestLoginRewardsProgressTrialsAndErase(t *testing.T) {
+	h := newTestHandler(t)
+
+	// 1. Unauthorized login fails cleanly.
+	rec := doJSON(t, h, http.MethodPost, "/dungeons/login/", "", map[string]any{"xtoken": "bad"})
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on bad login, got %d", rec.Code)
+	}
+
+	// 2. Valid XBL login returns Bearer JWT and LiveOps metadata.
+	rec = doJSON(t, h, http.MethodPost, "/dungeons/login/", "", map[string]any{
+		"xtoken":   "XBL3.0 x=123;good-xbl",
+		"platform": "Switch",
+		"gamerTag": "SwitchTest",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("login status %d: %s", rec.Code, rec.Body.String())
+	}
+	var loginResp struct {
+		Username                    string `json:"username"`
+		AccessToken                 string `json:"access_token"`
+		ExpiresIn                   int    `json:"expires_in"`
+		MinimumClientLiveOpsVersion int    `json:"minimumClientLiveOpsVersion"`
+		DungeonsData                struct {
+			AccountID string `json:"accountId"`
+			Namespace string `json:"namespace"`
+		} `json:"dungeonsData"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &loginResp); err != nil {
+		t.Fatal(err)
+	}
+	if loginResp.AccessToken == "" || loginResp.Username != "SwitchTest" || loginResp.MinimumClientLiveOpsVersion < 1 {
+		t.Fatalf("unexpected login response: %+v", loginResp)
+	}
+	auth := "Bearer " + loginResp.AccessToken
+
+	// 3. Config & entitlements endpoints succeed.
+	for _, ep := range []string{
+		"/entitlements/nintendo",
+		"/dungeons/config/game",
+		"/dungeons/config/seasons",
+		"/dungeons/seasons/ping",
+		"/dungeons/challenges",
+		"/dungeons/config/tower",
+		"/dungeons/config/tower/mobgroups",
+		"/accessibility/dungeons",
+		"/terms/minecraft-dungeons",
+	} {
+		r := doJSON(t, h, http.MethodGet, ep, auth, nil)
+		if r.Code != http.StatusOK {
+			t.Fatalf("%s returned %d: %s", ep, r.Code, r.Body.String())
+		}
+	}
+
+	// 4. OpenPak Rewards cosmetics show up in GET /dungeons/rewards as Unlocked.
+	rec = doJSON(t, h, http.MethodGet, "/dungeons/rewards", auth, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("rewards status %d", rec.Code)
+	}
+	var rewResp struct {
+		Rewards []struct {
+			RewardID string `json:"rewardId"`
+			Type     string `json:"type"`
+			State    string `json:"state"`
+			ItemID   string `json:"itemId"`
+		} `json:"rewards"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &rewResp); err != nil {
+		t.Fatal(err)
+	}
+	foundCape := false
+	for _, rw := range rewResp.Rewards {
+		if rw.ItemID == "game_dungeons_anniversary2022_cape" && rw.State == "Unlocked" {
+			foundCape = true
+		}
+	}
+	if !foundCape {
+		t.Fatalf("expected anniversary cape Unlocked in /dungeons/rewards, got %+v", rewResp.Rewards)
+	}
+
+	// 5. Claiming uses Mojang's exact "succeded" field and marks the item Claimed.
+	rec = doJSON(t, h, http.MethodPost, "/dungeons/rewards/claim", auth, map[string]any{
+		"rewards": []map[string]any{{"rewardId": "openpak:game_dungeons_anniversary2022_cape"}},
+	})
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"succeded":true`) {
+		t.Fatalf("claim failed: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doJSON(t, h, http.MethodGet, "/dungeons/rewards", auth, nil)
+	if !strings.Contains(rec.Body.String(), `"rewardId":"openpak:game_dungeons_anniversary2022_cape","type":"Cosmetic","state":"Claimed"`) {
+		t.Fatalf("expected claimed state after claim, got %s", rec.Body.String())
+	}
+
+	// 6. Progress recording persists and unlocks seasonal tier 1 (500 AP).
+	rec = doJSON(t, h, http.MethodPost, "/dungeons/progress", auth, map[string]any{
+		"progress": []map[string]any{{"name": "Season1", "score": 600}},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("post progress %d", rec.Code)
+	}
+	rec = doJSON(t, h, http.MethodGet, "/dungeons/rewards", auth, nil)
+	if !strings.Contains(rec.Body.String(), `"rewardId":"s01:game_dungeons_s01_free_cape_01","type":"Cosmetic","state":"Unlocked"`) {
+		t.Fatalf("expected s01 free cape unlocked after 600 AP, got %s", rec.Body.String())
+	}
+
+	// 7. Daily trials listing + completion.
+	rec = doJSON(t, h, http.MethodGet, "/trials/open/game/dungeons/", auth, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("trials status %d", rec.Code)
+	}
+	var trResp struct {
+		Trials []struct {
+			ID        string `json:"id"`
+			Completed bool   `json:"completed"`
+		} `json:"trials"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &trResp); err != nil || len(trResp.Trials) != 3 {
+		t.Fatalf("unexpected trials: %v %s", err, rec.Body.String())
+	}
+	tid := trResp.Trials[0].ID
+	rec = doJSON(t, h, http.MethodPost, "/trials/complete/", auth, map[string]any{"trialId": tid})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("complete trial %d", rec.Code)
+	}
+	rec = doJSON(t, h, http.MethodGet, "/trials/game/dungeons/", auth, nil)
+	if err := json.Unmarshal(rec.Body.Bytes(), &trResp); err != nil || !trResp.Trials[0].Completed {
+		t.Fatalf("expected trial %s completed, got %+v", tid, trResp.Trials)
+	}
+
+	// 8. Account erasure clears progress, claims, and trials.
+	rows, err := h.EraseAccount(context.Background(), "acct-mcd1-test")
+	if err != nil || rows != 3 {
+		t.Fatalf("expected 3 erased rows, got %d err=%v", rows, err)
+	}
+}

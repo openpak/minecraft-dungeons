@@ -38,8 +38,9 @@ file in step with `cmd/dungeonsd`.
 
 | Host | What | Served by |
 | --- | --- | --- |
-| `api.minecraftservices.com` | Service API stand-in: every request logged (method, path, query keys, header names, JSON body with credentials redacted) and answered from fixture files (`<method>_<path>.json`, re-read per request), else a default status | `dungeonsd` `:23520` |
-| `signaling.minecraftservices.com:5443/ws` | WebRTC signaling websocket: a generic relay (socket ids from the path or query, JSON frames with `To` forwarded with `From`), every frame logged with ICE passwords redacted, and an optional credential frame on connect filled from a TURN REST credential minted from the coturn secret (`VOICE_TURN_SECRET`) | `dungeonsd` `:23521` |
+| `api.minecraftservices.com`, `api-staging.minecraftservices.com` | Native Minecraft Dungeons 1 LiveOps backend (`internal/dungeons1`): `/dungeons/login/`, `/entitlements/nintendo`, `/dungeons/config/{game,seasons,tower,tower/mobgroups}`, `/dungeons/seasons/ping`, `/dungeons/progress`, `/dungeons/challenges`, `/dungeons/rewards`, `/dungeons/rewards/claim`, `/trials/*`, `/accessibility/dungeons`, `/terms/minecraft-dungeons`; optional fixture file override (`<method>_<path>.json`) | `dungeonsd` `:23520` |
+| `signaling.minecraftservices.com:5443/ws` | Dual-mode WebRTC signaling websocket (`internal/signal`): RFC 7395 XMPP-over-WebSocket (`libstrophe` subprotocol `xmpp` — `<open>`, SASL `PLAIN`/`ANONYMOUS`, `<bind>`, `<session>`, `jabber:iq:genrelaytoken` → `<genrelaytokenresponse username="..." password="..."/>` coturn TURN REST credentials, `<message>` peer ICE/SDP routing) plus generic JSON relay fallback; ICE passwords, SASL auth payloads, and TURN passwords are redacted from logs | `dungeonsd` `:23521` |
+| `c839e.playfabapi.com` | PlayFab TitleId `C839E` (`LoginWithXbox`, entity tokens, and `/File/*` Entity Files cloud hero storage for `FOnlineUserCloudPlayfab`) | [`playfab`](https://github.com/openpak/playfab) via `nx-baas` |
 | `turn.minecraftservices.com:3478` | STUN/TURN relay the ICE peers use | shared coturn (see [mojang-session](mojang-session.md)) |
 | `*.xboxlive.com`, `login.live.com` | Xbox identity, friends, presence, sessions, invites, RTA | [`xbl`](https://github.com/openpak/xbl) |
 

@@ -27,6 +27,7 @@ import (
 	emit "github.com/openpak/rewards-emit"
 
 	"github.com/openpak/minecraft-dungeons/internal/api"
+	"github.com/openpak/minecraft-dungeons/internal/dungeons1"
 	sig "github.com/openpak/minecraft-dungeons/internal/signal"
 	"github.com/openpak/minecraft-dungeons/internal/spicewood"
 )
@@ -177,12 +178,55 @@ func run(log *slog.Logger) error {
 	}
 	defer cleanupSW()
 
+	d1Store, err := dungeons1.NewStoreWithPool(ctx, sw.Store.Pool())
+	if err != nil {
+		return err
+	}
+	var d1Inv spicewood.InventoryFetcher
+	if rwURL, rwKey := strings.TrimSpace(os.Getenv("REWARDS_EVENTS_URL")), secretEnv("REWARDS_EVENTS_KEY", "REWARDS_EVENTS_KEY_FILE"); rwURL != "" && rwKey != "" {
+		d1Inv = &dungeons1.AccountInventory{
+			URL:  rwURL,
+			Key:  rwKey,
+			Game: dungeons1.GameID,
+		}
+	}
+	d1 := &dungeons1.Handler{
+		Log:       log,
+		Store:     d1Store,
+		Signer:    sw.Signer,
+		Verifier:  sw.Verifier,
+		Inventory: d1Inv,
+		Rewards:   sw.Rewards,
+		Fallback:  a,
+	}
+	r.OnCoopConnect = func(fromUser, toTarget string) {
+		if sw.Rewards == nil {
+			return
+		}
+		dayKey := time.Now().UTC().Format("2006-01-02")
+		for _, u := range []string{fromUser, toTarget} {
+			if acct := d1.AccountForUser(u); acct != "" {
+				sw.Rewards.Event(emit.Event{
+					ID:      "mcd1:coop:" + acct + ":" + dayKey,
+					Account: acct,
+					Metric:  "mcd1_coop_sessions",
+					Delta:   1,
+				})
+			}
+		}
+	}
+
 	// Route Minecraft Dungeons II (vex.minecraftservices.com + /spicewood/* +
-	// /login/playfab + /websocket/*) to Spicewood, and Minecraft Dungeons 1
-	// requests to the fixture stand-in.
+	// /login/playfab + /websocket/*) to Spicewood, Minecraft Dungeons 1
+	// LiveOps endpoints natively to dungeons1 (unless overridden by a fixture),
+	// and any remaining paths to the fixture stand-in.
 	apiRouter := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if spicewood.IsSpicewoodRequest(req) {
 			sw.ServeHTTP(w, req)
+			return
+		}
+		if !a.HasFixture(req.Method, req.URL.Path) && dungeons1.Handles(req) {
+			d1.ServeHTTP(w, req)
 			return
 		}
 		a.ServeHTTP(w, req)
@@ -245,12 +289,19 @@ func run(log *slog.Logger) error {
 			http.Error(w, "missing account id", http.StatusBadRequest)
 			return
 		}
-		rows, err := sw.EraseAccount(req.Context(), acctID)
+		rowsSW, err := sw.EraseAccount(req.Context(), acctID)
 		if err != nil {
 			log.Error("account erase failed", "err", err)
 			http.Error(w, "erase failed", http.StatusInternalServerError)
 			return
 		}
+		rowsD1, err := d1.EraseAccount(req.Context(), acctID)
+		if err != nil {
+			log.Error("account erase mcd1 failed", "err", err)
+			http.Error(w, "erase failed", http.StatusInternalServerError)
+			return
+		}
+		rows := rowsSW + rowsD1
 		log.Info("account erased", "service", "minecraft-dungeons", "rows", rows)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"service": "minecraft-dungeons", "rows": rows})

@@ -63,6 +63,15 @@ func FixtureName(method, path string) string {
 	return strings.ToLower(method) + "_" + p + ".json"
 }
 
+// HasFixture reports whether a fixture file exists on disk for method and path.
+func (h *Handler) HasFixture(method, path string) bool {
+	if h == nil || h.FixtureDir == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(h.FixtureDir, FixtureName(method, path)))
+	return err == nil
+}
+
 func (h *Handler) fixture(method, path string) (*Fixture, error) {
 	if h.FixtureDir == "" {
 		return nil, os.ErrNotExist

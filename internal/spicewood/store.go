@@ -103,6 +103,14 @@ func (s *Store) Close() {
 	}
 }
 
+// Pool returns the underlying PostgreSQL pool, or nil when running in-memory.
+func (s *Store) Pool() *pgxpool.Pool {
+	if s == nil {
+		return nil
+	}
+	return s.pool
+}
+
 func migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	const ddl = `
 CREATE SCHEMA IF NOT EXISTS spicewood;
