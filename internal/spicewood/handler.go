@@ -178,13 +178,39 @@ func (h *Handler) verifyS2S(r *http.Request) bool {
 	return len(got) == len(h.S2SSecret) && subtle.ConstantTimeCompare([]byte(got), []byte(h.S2SSecret)) == 1
 }
 
+type statusRecorder struct {
+	http.ResponseWriter
+	code int
+}
+
+func (sr *statusRecorder) WriteHeader(code int) {
+	sr.code = code
+	sr.ResponseWriter.WriteHeader(code)
+}
+
 // ServeHTTP dispatches all Minecraft Dungeons II (Spicewood) VEX endpoints.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	path := strings.TrimRight(r.URL.Path, "/")
-	if path == "" {
-		path = "/"
-	}
+	path := "/" + strings.TrimLeft(strings.TrimRight(r.URL.Path, "/"), "/")
 	lower := strings.ToLower(path)
+
+	// WebSocket upgrades need the raw ResponseWriter (http.Hijacker).
+	if lower == "/websocket/client" || lower == "/websocket/server" {
+		if h.Log != nil {
+			h.Log.Info("spicewood ws", "method", r.Method, "host", r.Host, "path", path)
+		}
+		h.dispatch(w, r, path, lower)
+		return
+	}
+
+	start := time.Now()
+	rec := &statusRecorder{ResponseWriter: w, code: http.StatusOK}
+	h.dispatch(rec, r, path, lower)
+	if h.Log != nil {
+		h.Log.Info("spicewood", "method", r.Method, "host", r.Host, "path", path, "status", rec.code, "ms", time.Since(start).Milliseconds())
+	}
+}
+
+func (h *Handler) dispatch(w http.ResponseWriter, r *http.Request, path, lower string) {
 
 	switch {
 	// Public / non-bearer endpoints
@@ -322,6 +348,10 @@ func (h *Handler) handleLoginPlayFab(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		PlayFabToken    string `json:"playfabToken"`
 		PlayFabXBLToken string `json:"playfabXblToken"`
+		LinkedXToken    string `json:"linkedXtoken"`
+		Platform        string `json:"platform"`
+		PlatformName    string `json:"platformName"`
+		PlatformToken   string `json:"platformToken"`
 		Token           string `json:"token"`
 		HardwareID      string `json:"hardwareId"`
 		LicenseJWT      string `json:"licenseJWT"`
@@ -331,7 +361,7 @@ func (h *Handler) handleLoginPlayFab(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pfToken := firstNonEmpty(req.PlayFabToken, req.Token, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
-	xblToken := req.PlayFabXBLToken
+	xblToken := firstNonEmpty(req.PlayFabXBLToken, req.LinkedXToken)
 	if xblToken == "" && strings.HasPrefix(r.Header.Get("Authorization"), "XBL3.0 ") {
 		xblToken = r.Header.Get("Authorization")
 	}
@@ -343,14 +373,26 @@ func (h *Handler) handleLoginPlayFab(w http.ResponseWriter, r *http.Request) {
 	if h.Verifier != nil {
 		if pfToken != "" {
 			id, err = h.Verifier.VerifyPlayFabEntity(r.Context(), pfToken)
+			if err != nil && h.Log != nil {
+				h.Log.Warn("spicewood playfab verify failed", "err", err)
+			}
 		}
 		if (id == nil || err != nil) && xblToken != "" {
 			id, err = h.Verifier.VerifyXBL(r.Context(), xblToken)
+			if err != nil && h.Log != nil {
+				h.Log.Warn("spicewood xbl verify failed", "err", err)
+			}
 		}
 	}
 	if id == nil {
 		writeSpicewoodError(w, http.StatusUnauthorized, "UNAUTHORIZED", "could not verify PlayFab or Xbox credentials")
 		return
+	}
+	if req.PlatformName != "" && (id.DisplayName == "" || id.DisplayName == "Hero" || id.DisplayName == id.PlayFabID) {
+		id.DisplayName = req.PlatformName
+	}
+	if req.Platform != "" {
+		id.Platform = req.Platform
 	}
 	if id.ProfileID == "" {
 		id.ProfileID = profileIDFor(id.AccountID)
