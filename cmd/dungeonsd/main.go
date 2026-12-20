@@ -14,11 +14,13 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -190,14 +192,32 @@ func run(log *slog.Logger) error {
 			Game: dungeons1.GameID,
 		}
 	}
+	var entSigner *dungeons1.EntitlementSigner
+	if pemText := secretEnv("DUNGEONS_ENTITLEMENTS_KEY_PEM", "DUNGEONS_ENTITLEMENTS_KEY_FILE"); pemText != "" {
+		entSigner, err = dungeons1.ParseEntitlementSigner([]byte(pemText))
+		if err != nil {
+			return fmt.Errorf("entitlements key: %w", err)
+		}
+		log.Info("mcd1 entitlements RS256 signer loaded from env")
+	} else {
+		keyPath := filepath.Join(env("DUNGEONS_STORAGE_DIR", "./data"), "entitlements-rsa4096.pem")
+		entSigner, err = dungeons1.LoadEntitlementSigner(keyPath)
+		if err != nil {
+			return fmt.Errorf("entitlements key %s: %w", keyPath, err)
+		}
+		if entSigner != nil {
+			log.Info("mcd1 entitlements RS256 signer loaded", "path", keyPath)
+		}
+	}
 	d1 := &dungeons1.Handler{
-		Log:       log,
-		Store:     d1Store,
-		Signer:    sw.Signer,
-		Verifier:  sw.Verifier,
-		Inventory: d1Inv,
-		Rewards:   sw.Rewards,
-		Fallback:  a,
+		Log:          log,
+		Store:        d1Store,
+		Signer:       sw.Signer,
+		Entitlements: entSigner,
+		Verifier:     sw.Verifier,
+		Inventory:    d1Inv,
+		Rewards:      sw.Rewards,
+		Fallback:     a,
 	}
 	r.OnCoopConnect = func(fromUser, toTarget string) {
 		if sw.Rewards == nil {

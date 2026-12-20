@@ -3,6 +3,11 @@ package dungeons1
 import (
 	"bytes"
 	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -307,5 +312,86 @@ func TestLoginRewardsProgressTrialsAndErase(t *testing.T) {
 	rows, err := h.EraseAccount(context.Background(), "acct-mcd1-test")
 	if err != nil || rows != 3 {
 		t.Fatalf("expected 3 erased rows, got %d err=%v", rows, err)
+	}
+}
+
+func TestSignedEntitlementsNintendo(t *testing.T) {
+	h := newTestHandler(t)
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Entitlements = NewEntitlementSigner(key)
+
+	rec := doJSON(t, h, http.MethodPost, "/dungeons/login/", "", map[string]any{
+		"xtoken":   "XBL3.0 x=123;good-xbl",
+		"platform": "Switch",
+		"gamerTag": "SwitchTest",
+	})
+	var loginResp struct {
+		AccessToken string `json:"access_token"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &loginResp); err != nil {
+		t.Fatal(err)
+	}
+	auth := "Bearer " + loginResp.AccessToken
+
+	reqID := "550e8400-e29b-41d4-a716-446655440000"
+	rec = doJSON(t, h, http.MethodPost, "/entitlements/nintendo?requestId="+reqID, auth, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("entitlements status %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Items []struct {
+			Name          string `json:"name"`
+			Signature     string `json:"signature"`
+			GameReference string `json:"gameReference"`
+		} `json:"items"`
+		Signature string `json:"signature"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Items) != 3 || resp.Signature == "" {
+		t.Fatalf("expected 3 signed items + outer signature, got %+v", resp)
+	}
+
+	verifyJWT := func(tok string) map[string]any {
+		t.Helper()
+		parts := strings.Split(tok, ".")
+		if len(parts) != 3 {
+			t.Fatalf("malformed jwt: %q", tok)
+		}
+		sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+		if err != nil {
+			t.Fatalf("decode sig: %v", err)
+		}
+		digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
+		if err := rsa.VerifyPKCS1v15(&key.PublicKey, crypto.SHA256, digest[:], sig); err != nil {
+			t.Fatalf("RS256 verify failed: %v", err)
+		}
+		plBytes, err := base64.RawURLEncoding.DecodeString(parts[1])
+		if err != nil {
+			t.Fatalf("decode payload: %v", err)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(plBytes, &out); err != nil {
+			t.Fatalf("unmarshal payload: %v", err)
+		}
+		return out
+	}
+
+	outer := verifyJWT(resp.Signature)
+	if outer["signerId"] != "SwitchTest" || outer["platform"] != "switch" || outer["ridcr"] != ComputeRIDCR(reqID) {
+		t.Fatalf("unexpected outer JWT claims: %+v", outer)
+	}
+	for _, it := range resp.Items {
+		if it.GameReference != "dungeons" {
+			t.Fatalf("expected gameReference=dungeons, got %q", it.GameReference)
+		}
+		claims := verifyJWT(it.Signature)
+		if claims["signerId"] != "SwitchTest" || claims["name"] != it.Name {
+			t.Fatalf("unexpected item JWT claims: %+v", claims)
+		}
 	}
 }

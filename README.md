@@ -34,7 +34,8 @@ GOWORK=off go run ./cmd/dungeonsd
 | `DUNGEONS_SIGNAL_ADDR` | `:23521` | Minecraft Dungeons 1 WebRTC signaling websocket listener |
 | `DUNGEONS_HEALTH_ADDR` | `:23522` | `/health`, `/healthz`, `/seen`, and `DELETE /internal/accounts/{id}/data` |
 | `DUNGEONS_DATABASE_URL` | *(empty = in-memory)* | PostgreSQL DSN (schemas `mcd1` for Dungeons 1 LiveOps and `spicewood` for Dungeons II characters & claimed codes) |
-| `DUNGEONS_STORAGE_DIR` | *(empty = in-memory)* | Persistent signing key (`spicewood.key`) + character save blobs (`blobs/`) |
+| `DUNGEONS_STORAGE_DIR` | *(empty = in-memory)* | Persistent signing keys (`spicewood.key`, optional `entitlements-rsa4096.pem`) + character save blobs (`blobs/`) |
+| `DUNGEONS_ENTITLEMENTS_KEY_PEM` / `DUNGEONS_ENTITLEMENTS_KEY_FILE` | `$DUNGEONS_STORAGE_DIR/entitlements-rsa4096.pem` | RSA-4096 private key for RS256-signing Minecraft Dungeons 1 `POST /entitlements/nintendo` responses (paired with `tools/mcd-key-patch`, shipped as `openpak_mcd_key`) |
 | `PLAYFAB_INTERNAL_URL` / `PLAYFAB_INTERNAL_KEY[_FILE]` | `http://openpak-playfab:22651` | `openpak/playfab` internal entity token verification (`83156`) |
 | `XBL_INTERNAL_URL` / `XBL_INTERNAL_KEY[_FILE]` | `http://openpak-xbl:23513` | `openpak/xbl` internal XSTS verification (`00000000497C1B94` / `1805509784`) |
 | `REWARDS_EVENTS_URL` / `REWARDS_EVENTS_KEY[_FILE]` | unset | OpenPak Rewards event emission and `minecraft-dungeons` + `minecraft-dungeons-2` cosmetics inventory |

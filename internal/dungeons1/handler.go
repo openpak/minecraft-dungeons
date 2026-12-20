@@ -88,14 +88,15 @@ func (a *AccountInventory) OwnedGameRefs(ctx context.Context, accountID string) 
 
 // Handler serves Minecraft Dungeons 1 LiveOps endpoints on api.minecraftservices.com.
 type Handler struct {
-	Log       *slog.Logger
-	Store     *Store
-	Signer    *spicewood.TokenSigner
-	Verifier  spicewood.Verifier
-	Inventory spicewood.InventoryFetcher
-	Rewards   *emit.Client
-	Fallback  http.Handler
-	Now       func() time.Time
+	Log          *slog.Logger
+	Store        *Store
+	Signer       *spicewood.TokenSigner
+	Entitlements *EntitlementSigner
+	Verifier     spicewood.Verifier
+	Inventory    spicewood.InventoryFetcher
+	Rewards      *emit.Client
+	Fallback     http.Handler
+	Now          func() time.Time
 
 	idMu       sync.RWMutex
 	userToAcct map[string]string
@@ -386,13 +387,82 @@ func (h *Handler) handleGetSeasons(w http.ResponseWriter, r *http.Request) {
 	h.writeJSON(w, http.StatusOK, SeasonsConfigFor(h.now(), ownedTags))
 }
 
+func extractEntitlementTag(rid string) string {
+	rid = strings.TrimSpace(rid)
+	if idx := strings.LastIndex(rid, ":"); idx >= 0 {
+		rid = rid[idx+1:]
+	}
+	if strings.HasPrefix(rid, "game_dungeons_") {
+		return rid
+	}
+	return ""
+}
+
+func entitlementPlatform(path string) string {
+	switch {
+	case strings.Contains(path, "/nintendo"):
+		return "switch"
+	case strings.Contains(path, "/playstation"):
+		return "playstation"
+	case strings.Contains(path, "/steam"):
+		return "steam"
+	default:
+		return "switch"
+	}
+}
+
 func (h *Handler) handleEntitlements(w http.ResponseWriter, r *http.Request) {
-	// Return an empty unsigned list; Switch AOC DLCs are handled locally on-console
-	// and OpenPak Rewards cosmetics are delivered via GET /dungeons/rewards.
-	h.log().Info("mcd1 entitlements", "method", r.Method, "path", r.URL.Path)
-	h.writeJSON(w, http.StatusOK, map[string]any{
-		"items": []any{},
-	})
+	requestID := r.URL.Query().Get("requestId")
+	if h.Entitlements == nil {
+		h.log().Info("mcd1 entitlements (unsigned)", "method", r.Method, "path", r.URL.Path)
+		h.writeJSON(w, http.StatusOK, map[string]any{"items": []any{}})
+		return
+	}
+	id, err := h.authenticate(r)
+	if err != nil || id == nil {
+		h.log().Warn("mcd1 entitlements unauthorized", "path", r.URL.Path, "err", err)
+		h.writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "unauthorized")
+		return
+	}
+	tagSet := map[string]bool{}
+	if h.Inventory != nil && id.AccountID != "" {
+		refs, ierr := h.Inventory.OwnedGameRefs(r.Context(), id.AccountID)
+		if ierr != nil {
+			h.log().Warn("mcd1 entitlements inventory lookup failed", "account_id", id.AccountID, "err", ierr)
+		}
+		for _, ref := range refs {
+			if t := extractEntitlementTag(ref); t != "" {
+				tagSet[t] = true
+			}
+		}
+	}
+	if h.Store != nil && id.AccountID != "" {
+		claimed, cerr := h.Store.ListClaimedRewards(r.Context(), id.AccountID)
+		if cerr != nil {
+			h.log().Warn("mcd1 entitlements claimed lookup failed", "account_id", id.AccountID, "err", cerr)
+		}
+		for rid := range claimed {
+			if t := extractEntitlementTag(rid); t != "" {
+				tagSet[t] = true
+			}
+		}
+	}
+	names := make([]string, 0, len(tagSet))
+	for t := range tagSet {
+		names = append(names, t)
+	}
+	sort.Strings(names)
+
+	platform := entitlementPlatform(r.URL.Path)
+	resp, err := h.Entitlements.BuildResponse(id.DisplayName, requestID, platform, names)
+	if err != nil {
+		h.log().Error("mcd1 entitlements sign failed", "account_id", id.AccountID, "err", err)
+		h.writeError(w, http.StatusInternalServerError, "SIGN_ERROR", "failed to sign entitlements")
+		return
+	}
+	h.log().Info("mcd1 entitlements", "method", r.Method, "path", r.URL.Path,
+		"account_id", id.AccountID, "platform", platform, "count", len(names))
+	h.writeJSON(w, http.StatusOK, resp)
 }
 
 func (h *Handler) handleGetProgress(w http.ResponseWriter, r *http.Request) {
