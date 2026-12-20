@@ -68,6 +68,7 @@ func newTestHandler(t *testing.T) *Handler {
 		Inventory: &fakeInv{refs: []string{
 			"game_dungeons_anniversary2022_cape",
 			"game_dungeons_spooky2_pet1",
+			"game_dungeons_s01_premium_cape_01",
 		}},
 		Now: func() time.Time { return time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC) },
 	}
@@ -151,6 +152,42 @@ func TestLoginRewardsProgressTrialsAndErase(t *testing.T) {
 		if ep == "/dungeons/config/seasons" {
 			if !strings.Contains(r.Body.String(), `"displayName":"Season1"`) || !strings.Contains(r.Body.String(), `"type":"Endless"`) {
 				t.Fatalf("seasons config wire format mismatch: %s", r.Body.String())
+			}
+			// Owned paid cosmetic must be promoted into free track; non-seasonal owned cosmetic placed on Season 3 free track.
+			var sc struct {
+				Configs []struct {
+					Name         string `json:"name"`
+					RewardLadder []struct {
+						Rewards struct {
+							Free []SeasonReward `json:"free"`
+							Paid []SeasonReward `json:"paid"`
+						} `json:"rewards"`
+					} `json:"rewardLadder"`
+				} `json:"configs"`
+			}
+			if err := json.Unmarshal(r.Body.Bytes(), &sc); err != nil {
+				t.Fatal(err)
+			}
+			var foundPrismFree, foundAnnivFree bool
+			for _, c := range sc.Configs {
+				for _, tier := range c.RewardLadder {
+					for _, rw := range tier.Rewards.Free {
+						if c.Name == "Season1" && rw.ItemID == "game_dungeons_s01_premium_cape_01" {
+							foundPrismFree = true
+						}
+						if c.Name == "Season3" && rw.ID == "openpak:game_dungeons_anniversary2022_cape" {
+							foundAnnivFree = true
+						}
+					}
+					for _, rw := range tier.Rewards.Paid {
+						if rw.ItemID == "game_dungeons_s01_premium_cape_01" {
+							t.Fatalf("owned paid cosmetic should not remain in paid track")
+						}
+					}
+				}
+			}
+			if !foundPrismFree || !foundAnnivFree {
+				t.Fatalf("expected owned cosmetics on free tracks: prism=%v anniv=%v", foundPrismFree, foundAnnivFree)
 			}
 			total := 0
 			for _, s := range Seasons {

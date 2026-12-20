@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"time"
 )
 
@@ -382,14 +383,95 @@ var Seasons = []SeasonDefinition{
 }
 
 // SeasonsConfig builds GET /dungeons/config/seasons with all 3 seasonal
-// adventures permanently open.
+// adventures permanently open (unpersonalized default view).
 func SeasonsConfig(now time.Time) map[string]any {
+	return SeasonsConfigFor(now, nil)
+}
+
+// SeasonsConfigFor builds GET /dungeons/config/seasons. Any cosmetic the player
+// owns in OpenPak Rewards that normally sits on a paid track is promoted into
+// an open free slot on its season so it can be claimed directly without an
+// external Adventure Pass entitlement. Non-seasonal OpenPak Rewards cosmetics
+// (e.g. Anniversary and Spooky Fall items) are placed into open free slots on
+// Season 3 (the default Adventure Hub tab) so every owned cosmetic is claimable.
+func SeasonsConfigFor(now time.Time, ownedTags map[string]bool) map[string]any {
 	start := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339)
 	end := now.UTC().AddDate(5, 0, 0).Format(time.RFC3339)
+
+	// Track which owned tags belong to Seasons 1..3 so any remaining owned tags
+	// (Anniversary/Spooky) can be placed on Season 3's free track.
+	seasonalTags := make(map[string]bool, 210)
+	for _, s := range Seasons {
+		for _, t := range s.Tiers {
+			for _, rw := range t.Free {
+				seasonalTags[rw.ItemID] = true
+			}
+			for _, rw := range t.Paid {
+				seasonalTags[rw.ItemID] = true
+			}
+		}
+	}
+	var extraOwned []string
+	for tag := range ownedTags {
+		if !seasonalTags[tag] {
+			extraOwned = append(extraOwned, tag)
+		}
+	}
+	sort.Strings(extraOwned)
+
+	placeOnFree := func(tiers []SeasonTier, rw SeasonReward) []SeasonTier {
+		for i := range tiers {
+			if len(tiers[i].Free) == 0 {
+				tiers[i].Free = []SeasonReward{rw}
+				return tiers
+			}
+		}
+		// All existing free slots filled; append a new rank.
+		nextAP := int64((len(tiers) + 1) * 500)
+		return append(tiers, SeasonTier{
+			APRequired: nextAP,
+			Free:       []SeasonReward{rw},
+			Paid:       []SeasonReward{},
+		})
+	}
+
 	configs := make([]map[string]any, 0, len(Seasons))
 	for _, s := range Seasons {
-		ladder := make([]map[string]any, 0, len(s.Tiers))
-		for _, t := range s.Tiers {
+		tiers := make([]SeasonTier, len(s.Tiers))
+		var promoted []SeasonReward
+		for i, t := range s.Tiers {
+			freeCopy := make([]SeasonReward, len(t.Free))
+			copy(freeCopy, t.Free)
+			paidCopy := make([]SeasonReward, 0, len(t.Paid))
+			for _, rw := range t.Paid {
+				if ownedTags[rw.ItemID] {
+					promoted = append(promoted, rw)
+				} else {
+					paidCopy = append(paidCopy, rw)
+				}
+			}
+			tiers[i] = SeasonTier{
+				APRequired: t.APRequired,
+				Free:       freeCopy,
+				Paid:       paidCopy,
+			}
+		}
+		for _, rw := range promoted {
+			tiers = placeOnFree(tiers, rw)
+		}
+		if s.Name == "Season3" {
+			for _, tag := range extraOwned {
+				tiers = placeOnFree(tiers, SeasonReward{
+					ID:     "openpak:" + tag,
+					Type:   "Cosmetic",
+					ItemID: tag,
+					Value:  1,
+				})
+			}
+		}
+
+		ladder := make([]map[string]any, 0, len(tiers))
+		for _, t := range tiers {
 			ladder = append(ladder, map[string]any{
 				"apRequired": t.APRequired,
 				"rewards": map[string]any{

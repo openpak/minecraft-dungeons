@@ -199,7 +199,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case p == "/dungeons/config/game" && r.Method == http.MethodGet:
 		h.writeJSON(w, http.StatusOK, GameConfig())
 	case p == "/dungeons/config/seasons" && r.Method == http.MethodGet:
-		h.writeJSON(w, http.StatusOK, SeasonsConfig(h.now()))
+		h.handleGetSeasons(w, r)
 	case p == "/dungeons/seasons/ping":
 		h.writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
 	case p == "/dungeons/config/tower" && r.Method == http.MethodGet:
@@ -366,6 +366,24 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 			"namespace": "DUNGEONS",
 		},
 	})
+}
+
+func (h *Handler) handleGetSeasons(w http.ResponseWriter, r *http.Request) {
+	var ownedTags map[string]bool
+	if h.Inventory != nil {
+		if id, err := h.authenticate(r); err == nil && id != nil && id.AccountID != "" {
+			refs, ierr := h.Inventory.OwnedGameRefs(r.Context(), id.AccountID)
+			if ierr != nil {
+				h.log().Warn("mcd1 seasons inventory lookup failed", "account_id", id.AccountID, "err", ierr)
+			} else if len(refs) > 0 {
+				ownedTags = make(map[string]bool, len(refs))
+				for _, tag := range refs {
+					ownedTags[tag] = true
+				}
+			}
+		}
+	}
+	h.writeJSON(w, http.StatusOK, SeasonsConfigFor(h.now(), ownedTags))
 }
 
 func (h *Handler) handleEntitlements(w http.ResponseWriter, r *http.Request) {
