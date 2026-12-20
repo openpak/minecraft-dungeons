@@ -220,6 +220,10 @@ func (h *Handler) dispatch(w http.ResponseWriter, r *http.Request, path, lower s
 	case lower == "/terms/minecraft-dungeons":
 		writeJSON(w, http.StatusOK, map[string]any{"accepted": true, "version": "1.2.2.0"})
 		return
+	case lower == "/inbox/messages":
+		_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 64<<10))
+		writeJSON(w, http.StatusOK, map[string]any{"messages": []any{}})
+		return
 	case lower == "/api/v2/logs":
 		_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 256<<10))
 		w.WriteHeader(http.StatusNoContent)
