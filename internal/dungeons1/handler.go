@@ -169,6 +169,8 @@ func Handles(r *http.Request) bool {
 		strings.HasPrefix(p, "/trials/open/game/"),
 		strings.HasPrefix(p, "/trials/game/"),
 		strings.HasPrefix(p, "/entitlements/"),
+		strings.HasPrefix(p, "/dungeonsNewsInGame/"),
+		strings.HasPrefix(p, "/dungeonsMapPopupInGame/"),
 		p == "/accessibility/dungeons",
 		p == "/terms/minecraft-dungeons":
 		return true
@@ -220,6 +222,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.handleGetTrials(w, r, true)
 	case p == "/trials/complete" && r.Method == http.MethodPost:
 		h.handleCompleteTrial(w, r)
+	case strings.HasPrefix(p, "/dungeonsNewsInGame/") && r.Method == http.MethodGet:
+		h.writeJSON(w, http.StatusOK, InGameNews())
+	case strings.HasPrefix(p, "/dungeonsMapPopupInGame/") && r.Method == http.MethodGet:
+		h.writeJSON(w, http.StatusOK, MapPopupNews())
 	case p == "/accessibility/dungeons" && r.Method == http.MethodGet:
 		h.writeJSON(w, http.StatusOK, map[string]any{"enabled": true})
 	case p == "/terms/minecraft-dungeons" && r.Method == http.MethodGet:

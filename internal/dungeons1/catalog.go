@@ -1,9 +1,14 @@
 package dungeons1
 
 import (
+	_ "embed"
+	"encoding/json"
 	"fmt"
 	"time"
 )
+
+//go:embed tower_mobs.json
+var towerMobsRaw []byte
 
 // GameID is the OpenPak Rewards game identifier for Minecraft Dungeons.
 const GameID = "minecraft-dungeons"
@@ -287,7 +292,51 @@ func DailyTrials(now time.Time, completed map[string]bool) map[string]any {
 	return map[string]any{"trials": trials}
 }
 
-// TowerConfig builds GET /dungeons/config/tower for the current ISO week.
+// TowerFloor describes one floor in a weekly 30-floor Tower configuration.
+type TowerFloor struct {
+	Tile                    string   `json:"tile"`
+	Rewards                 []string `json:"rewards"`
+	Challenges              []string `json:"challenges,omitempty"`
+	FloorDifficultyIncrease *int     `json:"floorDifficultyIncrease,omitempty"`
+}
+
+func intPtr(v int) *int { return &v }
+
+var defaultTowerFloors = []TowerFloor{
+	{Tile: "twr_floor_bottom", Rewards: []string{"any", "melee", "ranged"}},
+	{Tile: "twr_ot_floor_02", Rewards: []string{"any", "melee", "ranged"}, Challenges: []string{"twr_ot_floor_02_arena_easy"}},
+	{Tile: "twr_ts_floor_03", Rewards: []string{"any", "melee", "ranged"}, Challenges: []string{"twr_ts_floor_03_arena_easy"}},
+	{Tile: "twr_boss_02", Rewards: []string{"any", "melee", "ranged"}, Challenges: []string{"tower_boss_mooshroommonstrosity"}, FloorDifficultyIncrease: intPtr(-5)},
+	{Tile: "twr_crc_floor_03", Rewards: []string{"any", "melee", "ranged"}, Challenges: []string{"twr_crc_scattered_easy"}},
+	{Tile: "twr_dt_floor_04", Rewards: []string{"any", "melee", "ranged"}, Challenges: []string{"twr_dt_arena_compact_easy"}},
+	{Tile: "twr_ts_floor_06", Rewards: []string{"any", "melee", "ranged"}, Challenges: []string{"twr_ts_floor_06_arena_easy"}},
+	{Tile: "twr_hh_floor_03", Rewards: []string{"any", "melee", "ranged"}, Challenges: []string{"twr_hh_arena_scattered_easy"}},
+	{Tile: "twr_hh_floor_01", Rewards: []string{"any", "melee", "ranged"}, Challenges: []string{"twr_hh_arena_scattered_easy"}},
+	{Tile: "twr_pp_floor_01", Rewards: []string{"any", "melee", "ranged"}, Challenges: []string{"twr_pp_arena_scattered_easy"}},
+	{Tile: "twr_floor_sec3_01", Rewards: []string{"any", "melee", "ranged"}, Challenges: []string{"tower_base_challenge_easy"}},
+	{Tile: "twr_floor_sec2_02", Rewards: []string{"any", "melee", "ranged"}, Challenges: []string{"tower_base_challenge_easy"}},
+	{Tile: "twr_floor_sec1_02", Rewards: []string{"any", "melee", "ranged"}, Challenges: []string{"tower_base_challenge_easy"}},
+	{Tile: "twr_inhabitant_01", Rewards: []string{"any", "melee", "ranged"}},
+	{Tile: "twr_boss_03", Rewards: []string{"any", "melee", "ranged"}, Challenges: []string{"tower_boss_wickedwraith"}, FloorDifficultyIncrease: intPtr(-1)},
+	{Tile: "twr_pp_floor_05", Rewards: []string{"any", "melee", "ranged"}, Challenges: []string{"twr_pp_arena_compact_medium"}},
+	{Tile: "twr_ot_floor_05", Rewards: []string{"any", "melee", "ranged"}, Challenges: []string{"twr_ot_floor_05_arena_medium"}},
+	{Tile: "twr_ew_floor_03", Rewards: []string{"any", "melee", "ranged"}, Challenges: []string{"twr_ew_floor_03_arena_medium"}},
+	{Tile: "twr_bd_floor_06", Rewards: []string{"any", "melee", "ranged"}, Challenges: []string{"twr_bd_arena_compact_medium"}},
+	{Tile: "twr_ew_floor_01", Rewards: []string{"any", "melee", "ranged"}, Challenges: []string{"twr_ew_floor_01_arena_medium"}},
+	{Tile: "twr_bd_floor_03", Rewards: []string{"any", "melee", "ranged"}, Challenges: []string{"twr_bd_arena_scattered_medium"}},
+	{Tile: "twr_inhabitant_03", Rewards: []string{"any", "melee", "ranged"}},
+	{Tile: "twr_gs_floor_02", Rewards: []string{"any", "melee", "ranged"}, Challenges: []string{"twr_gs_arena_compact_medium"}},
+	{Tile: "twr_gs_floor_05", Rewards: []string{"any", "melee", "ranged"}, Challenges: []string{"twr_gs_arena_scattered_medium"}},
+	{Tile: "twr_gs_floor_01", Rewards: []string{"any", "melee", "ranged"}, Challenges: []string{"twr_gs_arena_scattered_hard"}},
+	{Tile: "twr_inhabitant_02", Rewards: []string{"any", "melee", "ranged"}},
+	{Tile: "twr_crc_floor_05", Rewards: []string{"any", "melee", "ranged"}, Challenges: []string{"twr_crc_compact_hard"}},
+	{Tile: "twr_dt_floor_06", Rewards: []string{"any", "melee", "ranged"}, Challenges: []string{"twr_dt_arena_compact_hard"}},
+	{Tile: "twr_boss_01", Rewards: []string{"any", "melee", "ranged"}, Challenges: []string{"tower_boss_event_mobs_boss_mix_undead"}},
+	{Tile: "twr_floor_top", Rewards: []string{"artefact", "melee", "ranged"}, Challenges: []string{""}},
+}
+
+// TowerConfig builds GET /dungeons/config/tower for the current ISO week with
+// a full 30-floor layout (bottom, 3 bosses, 3 merchants, and top floor).
 func TowerConfig(now time.Time) map[string]any {
 	now = now.UTC()
 	year, week := now.ISOWeek()
@@ -304,14 +353,16 @@ func TowerConfig(now time.Time) map[string]any {
 			"activeFrom": weekStart.Format(time.RFC3339),
 			"activeTo":   weekEnd.Format(time.RFC3339),
 			"config": map[string]any{
-				"seed":   year*100 + week,
-				"floors": 30,
+				"allow-duplicates": false,
+				"seed":             15 + (week % 64),
+				"floors":           defaultTowerFloors,
 			},
 		},
 	}
 }
 
-// TowerMobGroups builds GET /dungeons/config/tower/mobgroups.
+// TowerMobGroups builds GET /dungeons/config/tower/mobgroups with the full
+// 157-group Tower mob-group roster.
 func TowerMobGroups(now time.Time) map[string]any {
 	now = now.UTC()
 	year, week := now.ISOWeek()
@@ -326,7 +377,33 @@ func TowerMobGroups(now time.Time) map[string]any {
 			"id":         fmt.Sprintf("openpak-mobgroups-%04d-w%02d", year, week),
 			"activeFrom": weekStart.Format(time.RFC3339),
 			"activeTo":   weekEnd.Format(time.RFC3339),
-			"mobgroups":  []map[string]any{},
+			"config": map[string]any{
+				"mob-groups": json.RawMessage(towerMobsRaw),
+			},
 		},
+	}
+}
+
+// InGameNews builds GET launchercontent.mojang.com/dungeonsNewsInGame/*.json.
+func InGameNews() map[string]any {
+	return map[string]any{
+		"version": 1,
+		"entries": []map[string]any{
+			{
+				"id":       "openpak-welcome",
+				"title":    "Welcome to OpenPak",
+				"body":     "Online co-op, Daily Trials, Seasonal Adventures, the Tower, cloud hero saves, and Rewards Shop cosmetics are live on OpenPak.",
+				"category": "News",
+				"image":    map[string]any{"url": ""},
+			},
+		},
+	}
+}
+
+// MapPopupNews builds GET launchercontent.mojang.com/dungeonsMapPopupInGame/*.json.
+func MapPopupNews() map[string]any {
+	return map[string]any{
+		"version": 1,
+		"entries": []any{},
 	}
 }

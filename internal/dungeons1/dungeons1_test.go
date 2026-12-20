@@ -134,12 +134,23 @@ func TestLoginRewardsProgressTrialsAndErase(t *testing.T) {
 		"/dungeons/challenges",
 		"/dungeons/config/tower",
 		"/dungeons/config/tower/mobgroups",
+		"/dungeonsNewsInGame/Switch/en-US.json",
+		"/dungeonsMapPopupInGame/Switch/en-US.json",
 		"/accessibility/dungeons",
 		"/terms/minecraft-dungeons",
 	} {
 		r := doJSON(t, h, http.MethodGet, ep, auth, nil)
 		if r.Code != http.StatusOK {
 			t.Fatalf("%s returned %d: %s", ep, r.Code, r.Body.String())
+		}
+		if ep == "/dungeons/config/tower" && !strings.Contains(r.Body.String(), `"twr_floor_bottom"`) {
+			t.Fatalf("tower config missing floors: %s", r.Body.String())
+		}
+		if ep == "/dungeons/config/tower/mobgroups" && !strings.Contains(r.Body.String(), `"twr-mix-easy"`) {
+			t.Fatalf("tower mobgroups missing mob-groups: %s", r.Body.String())
+		}
+		if ep == "/dungeonsNewsInGame/Switch/en-US.json" && !strings.Contains(r.Body.String(), `"openpak-welcome"`) {
+			t.Fatalf("in-game news missing welcome entry: %s", r.Body.String())
 		}
 	}
 
