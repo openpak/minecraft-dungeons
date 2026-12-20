@@ -143,11 +143,45 @@ func TestLoginRewardsProgressTrialsAndErase(t *testing.T) {
 		if r.Code != http.StatusOK {
 			t.Fatalf("%s returned %d: %s", ep, r.Code, r.Body.String())
 		}
-		if ep == "/dungeons/config/tower" && !strings.Contains(r.Body.String(), `"twr_floor_bottom"`) {
-			t.Fatalf("tower config missing floors: %s", r.Body.String())
+		if ep == "/dungeons/config/game" {
+			if !strings.Contains(r.Body.String(), `"version":"1"`) || !strings.Contains(r.Body.String(), `"part":0`) {
+				t.Fatalf("game config wire format mismatch: %s", r.Body.String())
+			}
 		}
-		if ep == "/dungeons/config/tower/mobgroups" && !strings.Contains(r.Body.String(), `"twr-mix-easy"`) {
-			t.Fatalf("tower mobgroups missing mob-groups: %s", r.Body.String())
+		if ep == "/dungeons/config/seasons" {
+			if !strings.Contains(r.Body.String(), `"displayName":"Season1"`) || !strings.Contains(r.Body.String(), `"type":"Endless"`) {
+				t.Fatalf("seasons config wire format mismatch: %s", r.Body.String())
+			}
+			total := 0
+			for _, s := range Seasons {
+				for _, tier := range s.Tiers {
+					total += len(tier.Free) + len(tier.Paid)
+				}
+			}
+			if total != 207 {
+				t.Fatalf("expected 207 seasonal cosmetics across Seasons 1-3, got %d", total)
+			}
+		}
+		if ep == "/dungeons/config/tower" {
+			var tw struct {
+				ID         string `json:"id"`
+				ActiveFrom string `json:"activeFrom"`
+				ActiveTo   string `json:"activeTo"`
+			}
+			if err := json.Unmarshal(r.Body.Bytes(), &tw); err != nil || tw.ID == "" || tw.ActiveFrom == "" || tw.ActiveTo == "" {
+				t.Fatalf("tower config missing top-level metadata: %s", r.Body.String())
+			}
+			if !strings.Contains(r.Body.String(), `"twr_floor_bottom"`) {
+				t.Fatalf("tower config missing floors: %s", r.Body.String())
+			}
+		}
+		if ep == "/dungeons/config/tower/mobgroups" {
+			var tw struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(r.Body.Bytes(), &tw); err != nil || tw.ID == "" || !strings.Contains(r.Body.String(), `"twr-mix-easy"`) {
+				t.Fatalf("tower mobgroups invalid: %s", r.Body.String())
+			}
 		}
 		if ep == "/dungeonsNewsInGame/Switch/en-US.json" && !strings.Contains(r.Body.String(), `"openpak-welcome"`) {
 			t.Fatalf("in-game news missing welcome entry: %s", r.Body.String())
