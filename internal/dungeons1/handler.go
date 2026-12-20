@@ -454,14 +454,19 @@ func (h *Handler) handleEntitlements(w http.ResponseWriter, r *http.Request) {
 	sort.Strings(names)
 
 	platform := entitlementPlatform(r.URL.Path)
-	resp, err := h.Entitlements.BuildResponse(id.DisplayName, requestID, platform, names)
+	signerID := strings.TrimSpace(id.XUID)
+	if signerID == "" {
+		signerID = id.DisplayName
+	}
+	resp, err := h.Entitlements.BuildResponse(signerID, requestID, platform, names)
 	if err != nil {
 		h.log().Error("mcd1 entitlements sign failed", "account_id", id.AccountID, "err", err)
 		h.writeError(w, http.StatusInternalServerError, "SIGN_ERROR", "failed to sign entitlements")
 		return
 	}
 	h.log().Info("mcd1 entitlements", "method", r.Method, "path", r.URL.Path,
-		"account_id", id.AccountID, "platform", platform, "count", len(names))
+		"account_id", id.AccountID, "signer_id", signerID, "has_request_id", requestID != "",
+		"platform", platform, "count", len(names))
 	h.writeJSON(w, http.StatusOK, resp)
 }
 

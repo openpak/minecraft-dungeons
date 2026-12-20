@@ -382,7 +382,7 @@ func TestSignedEntitlementsNintendo(t *testing.T) {
 	}
 
 	outer := verifyJWT(resp.Signature)
-	if outer["signerId"] != "SwitchTest" || outer["platform"] != "switch" || outer["ridcr"] != ComputeRIDCR(reqID) {
+	if outer["signerId"] != "2535400000000001" || outer["platform"] != "switch" || outer["ridcr"] != ComputeRIDCR(reqID) {
 		t.Fatalf("unexpected outer JWT claims: %+v", outer)
 	}
 	for _, it := range resp.Items {
@@ -390,7 +390,7 @@ func TestSignedEntitlementsNintendo(t *testing.T) {
 			t.Fatalf("expected gameReference=dungeons, got %q", it.GameReference)
 		}
 		claims := verifyJWT(it.Signature)
-		if claims["signerId"] != "SwitchTest" || claims["name"] != it.Name {
+		if claims["signerId"] != "2535400000000001" || claims["name"] != it.Name {
 			t.Fatalf("unexpected item JWT claims: %+v", claims)
 		}
 	}
