@@ -629,6 +629,8 @@ func (h *Handler) handleClaimRewards(w http.ResponseWriter, r *http.Request) {
 		Message  string `json:"message"`
 	}
 	results := make([]claimResult, 0, len(items))
+	allOK := true
+	msg := "ok"
 	for _, it := range items {
 		rid := strings.TrimSpace(it.RewardID)
 		if rid == "" {
@@ -639,6 +641,8 @@ func (h *Handler) handleClaimRewards(w http.ResponseWriter, r *http.Request) {
 		}
 		newly, cerr := h.Store.ClaimReward(r.Context(), id.AccountID, rid, it.SeasonName)
 		if cerr != nil {
+			allOK = false
+			msg = "storage error"
 			results = append(results, claimResult{ID: rid, Succeded: false, Message: "storage error"})
 			continue
 		}
@@ -652,10 +656,14 @@ func (h *Handler) handleClaimRewards(w http.ResponseWriter, r *http.Request) {
 				Keys:    []string{rid},
 			})
 		}
-		results = append(results, claimResult{ID: rid, Succeded: true, Message: ""})
+		results = append(results, claimResult{ID: rid, Succeded: true, Message: "ok"})
 	}
-	h.log().Info("mcd1 claim rewards", "account_id", id.AccountID, "count", len(results))
-	h.writeJSON(w, http.StatusOK, map[string]any{"rewards": results})
+	h.log().Info("mcd1 claim rewards", "account_id", id.AccountID, "count", len(results), "succeded", allOK)
+	h.writeJSON(w, http.StatusOK, map[string]any{
+		"succeded": allOK,
+		"message":  msg,
+		"rewards":  results,
+	})
 }
 
 func (h *Handler) handleGetTrials(w http.ResponseWriter, r *http.Request, requireAuth bool) {

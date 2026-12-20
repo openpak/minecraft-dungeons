@@ -251,11 +251,15 @@ func TestLoginRewardsProgressTrialsAndErase(t *testing.T) {
 		t.Fatalf("expected anniversary cape Unlocked in /dungeons/rewards, got %+v", rewResp.Rewards)
 	}
 
-	// 5. Claiming uses Mojang's exact "succeded" field and marks the item Claimed.
+	// 5. Claiming uses Mojang's exact top-level "succeded" + "message" fields and marks the item Claimed.
 	rec = doJSON(t, h, http.MethodPost, "/dungeons/rewards/claim", auth, map[string]any{
 		"rewards": []map[string]any{{"rewardId": "openpak:game_dungeons_anniversary2022_cape"}},
 	})
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"succeded":true`) {
+	var claimResp struct {
+		Succeded bool   `json:"succeded"`
+		Message  string `json:"message"`
+	}
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &claimResp) != nil || !claimResp.Succeded || claimResp.Message == "" {
 		t.Fatalf("claim failed: %d %s", rec.Code, rec.Body.String())
 	}
 	rec = doJSON(t, h, http.MethodGet, "/dungeons/rewards", auth, nil)
