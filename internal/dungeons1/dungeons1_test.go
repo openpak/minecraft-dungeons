@@ -111,7 +111,7 @@ func TestLoginRewardsProgressTrialsAndErase(t *testing.T) {
 		Username                    string `json:"username"`
 		AccessToken                 string `json:"access_token"`
 		ExpiresIn                   int    `json:"expires_in"`
-		MinimumClientLiveOpsVersion int    `json:"minimumClientLiveOpsVersion"`
+		MinimumClientLiveOpsVersion string `json:"minimumClientLiveOpsVersion"`
 		DungeonsData                struct {
 			AccountID string `json:"accountId"`
 			Namespace string `json:"namespace"`
@@ -120,7 +120,7 @@ func TestLoginRewardsProgressTrialsAndErase(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &loginResp); err != nil {
 		t.Fatal(err)
 	}
-	if loginResp.AccessToken == "" || loginResp.Username != "SwitchTest" || loginResp.MinimumClientLiveOpsVersion < 1 {
+	if loginResp.AccessToken == "" || loginResp.Username != "SwitchTest" || loginResp.MinimumClientLiveOpsVersion == "" {
 		t.Fatalf("unexpected login response: %+v", loginResp)
 	}
 	auth := "Bearer " + loginResp.AccessToken

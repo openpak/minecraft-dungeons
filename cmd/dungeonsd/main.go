@@ -206,11 +206,13 @@ func run(log *slog.Logger) error {
 		dayKey := time.Now().UTC().Format("2006-01-02")
 		for _, u := range []string{fromUser, toTarget} {
 			if acct := d1.AccountForUser(u); acct != "" {
+				evID := "mcd1:coop:" + acct + ":" + dayKey
 				sw.Rewards.Event(emit.Event{
-					ID:      "mcd1:coop:" + acct + ":" + dayKey,
+					ID:      evID,
 					Account: acct,
 					Metric:  "mcd1_coop_sessions",
 					Delta:   1,
+					Keys:    []string{evID},
 				})
 			}
 		}

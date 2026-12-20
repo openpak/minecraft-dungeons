@@ -188,6 +188,7 @@ func normalizePath(p string) string {
 // Fallback for any unknown path.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p := normalizePath(r.URL.Path)
+	h.log().Info("mcd1 http", "method", r.Method, "path", r.URL.Path)
 	switch {
 	case p == "/dungeons/login" && r.Method == http.MethodPost:
 		h.handleLogin(w, r)
@@ -338,11 +339,13 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 	if h.Rewards != nil && id.AccountID != "" {
 		dayKey := h.now().Format("2006-01-02")
+		evID := fmt.Sprintf("mcd1:session:%s:%s", id.AccountID, dayKey)
 		h.Rewards.Event(emit.Event{
-			ID:      fmt.Sprintf("mcd1:session:%s:%s", id.AccountID, dayKey),
+			ID:      evID,
 			Account: id.AccountID,
 			Metric:  "game_sessions." + GameID,
 			Delta:   1,
+			Keys:    []string{evID},
 		})
 	}
 
@@ -351,7 +354,7 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 		"username":                    id.DisplayName,
 		"access_token":                tok,
 		"expires_in":                  int(loginTTL.Seconds()),
-		"minimumClientLiveOpsVersion": 1,
+		"minimumClientLiveOpsVersion": "1.0.0",
 		"dungeonsData": map[string]any{
 			"accountId": id.ProfileID,
 			"namespace": "DUNGEONS",
@@ -579,11 +582,13 @@ func (h *Handler) handleClaimRewards(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if newly && h.Rewards != nil {
+			evID := fmt.Sprintf("mcd1:claim:%s:%s", id.AccountID, rid)
 			h.Rewards.Event(emit.Event{
-				ID:      fmt.Sprintf("mcd1:claim:%s:%s", id.AccountID, rid),
+				ID:      evID,
 				Account: id.AccountID,
 				Metric:  "mcd1_rewards_claimed",
 				Delta:   1,
+				Keys:    []string{rid},
 			})
 		}
 		results = append(results, claimResult{ID: rid, Succeded: true, Message: ""})
@@ -634,11 +639,13 @@ func (h *Handler) handleCompleteTrial(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if newly && h.Rewards != nil {
+		evID := fmt.Sprintf("mcd1:trial:%s:%s", id.AccountID, tid)
 		h.Rewards.Event(emit.Event{
-			ID:      fmt.Sprintf("mcd1:trial:%s:%s", id.AccountID, tid),
+			ID:      evID,
 			Account: id.AccountID,
 			Metric:  "mcd1_trials_completed",
 			Delta:   1,
+			Keys:    []string{tid},
 		})
 	}
 	h.log().Info("mcd1 trial completed", "account_id", id.AccountID, "trial_id", tid, "new", newly)
