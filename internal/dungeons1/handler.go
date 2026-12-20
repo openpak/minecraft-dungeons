@@ -478,32 +478,20 @@ func (h *Handler) handleGetRewards(w http.ResponseWriter, r *http.Request) {
 	rewards := make([]rewardWire, 0)
 
 	// 1. OpenPak Rewards shop cosmetics owned for minecraft-dungeons.
+	ownedTags := map[string]bool{}
 	if h.Inventory != nil {
 		refs, ierr := h.Inventory.OwnedGameRefs(r.Context(), id.AccountID)
 		if ierr != nil {
 			h.log().Warn("mcd1 rewards inventory lookup failed", "account_id", id.AccountID, "err", ierr)
 		}
 		for _, tag := range refs {
-			rid := "openpak:" + tag
-			if seenID[rid] {
-				continue
-			}
-			seenID[rid] = true
-			state := "Unlocked"
-			if claimed[rid] || claimed[tag] {
-				state = "Claimed"
-			}
-			rewards = append(rewards, rewardWire{
-				RewardID: rid,
-				Type:     "Cosmetic",
-				State:    state,
-				ItemID:   tag,
-				Value:    1,
-			})
+			ownedTags[tag] = true
 		}
 	}
 
-	// 2. Seasonal Adventure Hub ladder items unlocked by player's AP progress.
+	// 2. Seasonal Adventure Hub ladder items (free + paid). Items owned in OpenPak
+	// Rewards unlock immediately on their matching ladder slot as well as via AP.
+	matchedTag := map[string]bool{}
 	for _, s := range Seasons {
 		ap := progress[s.Name]
 		if ap == 0 {
@@ -514,18 +502,39 @@ func (h *Handler) handleGetRewards(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, tier := range s.Tiers {
 			for _, rew := range tier.Free {
-				if seenID[rew.RewardID] {
+				if seenID[rew.ID] {
 					continue
 				}
-				seenID[rew.RewardID] = true
+				seenID[rew.ID] = true
+				matchedTag[rew.ItemID] = true
 				state := "Locked"
-				if claimed[rew.RewardID] {
+				if claimed[rew.ID] || claimed[rew.ItemID] {
 					state = "Claimed"
-				} else if ap >= tier.APRequired {
+				} else if ownedTags[rew.ItemID] || ap >= tier.APRequired {
 					state = "Unlocked"
 				}
 				rewards = append(rewards, rewardWire{
-					RewardID: rew.RewardID,
+					RewardID: rew.ID,
+					Type:     rew.Type,
+					State:    state,
+					ItemID:   rew.ItemID,
+					Value:    rew.Value,
+				})
+			}
+			for _, rew := range tier.Paid {
+				if seenID[rew.ID] {
+					continue
+				}
+				seenID[rew.ID] = true
+				matchedTag[rew.ItemID] = true
+				state := "Locked"
+				if claimed[rew.ID] || claimed[rew.ItemID] {
+					state = "Claimed"
+				} else if ownedTags[rew.ItemID] {
+					state = "Unlocked"
+				}
+				rewards = append(rewards, rewardWire{
+					RewardID: rew.ID,
 					Type:     rew.Type,
 					State:    state,
 					ItemID:   rew.ItemID,
@@ -533,6 +542,34 @@ func (h *Handler) handleGetRewards(w http.ResponseWriter, r *http.Request) {
 				})
 			}
 		}
+	}
+
+	// 3. Any OpenPak Rewards cosmetic not already matched to a seasonal tier slot
+	// (e.g. Anniversary, Spooky Fall, or additional seasonal cosmetics).
+	ownedSorted := make([]string, 0, len(ownedTags))
+	for tag := range ownedTags {
+		if !matchedTag[tag] {
+			ownedSorted = append(ownedSorted, tag)
+		}
+	}
+	sort.Strings(ownedSorted)
+	for _, tag := range ownedSorted {
+		rid := "openpak:" + tag
+		if seenID[rid] {
+			continue
+		}
+		seenID[rid] = true
+		state := "Unlocked"
+		if claimed[rid] || claimed[tag] {
+			state = "Claimed"
+		}
+		rewards = append(rewards, rewardWire{
+			RewardID: rid,
+			Type:     "Cosmetic",
+			State:    state,
+			ItemID:   tag,
+			Value:    1,
+		})
 	}
 
 	h.log().Info("mcd1 rewards", "account_id", id.AccountID, "count", len(rewards))

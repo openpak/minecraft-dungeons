@@ -24,36 +24,36 @@ func GameConfig() map[string]any {
 				"rewardSources": []map[string]any{
 					{
 						"type":         "MissionCompleted",
-						"filterParts":  []string{},
+						"filterParts":  []any{},
 						"scoreGranted": 250,
 						"perCompleted": 1,
 						"useFormula":   false,
 					},
 					{
-						"type":         "DailyTrialCompleted",
-						"filterParts":  []string{},
+						"type":         "TrialComplete",
+						"filterParts":  []any{},
 						"scoreGranted": 500,
 						"perCompleted": 1,
 						"useFormula":   false,
 					},
 					{
-						"type":         "TowerFloorCompleted",
-						"filterParts":  []string{},
-						"scoreGranted": 150,
-						"perCompleted": 1,
+						"type":         "MobDeath",
+						"filterParts":  []any{},
+						"scoreGranted": 10,
+						"perCompleted": 25,
 						"useFormula":   false,
 					},
 					{
-						"type":         "WeeklyChallengeCompleted",
-						"filterParts":  []string{},
-						"scoreGranted": 1000,
+						"type":         "ChestOpened",
+						"filterParts":  []any{},
+						"scoreGranted": 25,
 						"perCompleted": 1,
 						"useFormula":   false,
 					},
 				},
 				"rewardMultipliers": []map[string]any{
 					{
-						"type": "Difficulty",
+						"type": "MissionDifficulty",
 						"ladder": []map[string]any{
 							{"part": "Default", "multiplier": 1.0, "bonus": 0},
 							{"part": "Adventure", "multiplier": 1.5, "bonus": 50},
@@ -67,11 +67,12 @@ func GameConfig() map[string]any {
 }
 
 // SeasonReward defines one tier entry in a seasonal Adventure Hub ladder.
+// Note: /dungeons/config/seasons expects "id" (while /dungeons/rewards expects "rewardId").
 type SeasonReward struct {
-	RewardID string `json:"rewardId"`
-	Type     string `json:"type"`
-	ItemID   string `json:"itemId,omitempty"`
-	Value    int64  `json:"value,omitempty"`
+	ID     string `json:"id"`
+	Type   string `json:"type"`
+	ItemID string `json:"itemId,omitempty"`
+	Value  int64  `json:"value,omitempty"`
 }
 
 // SeasonTier defines an AP threshold and its free/paid rewards.
@@ -92,10 +93,10 @@ type SeasonDefinition struct {
 
 func cosmeticReward(season, tag string) SeasonReward {
 	return SeasonReward{
-		RewardID: season + ":" + tag,
-		Type:     "Cosmetic",
-		ItemID:   tag,
-		Value:    1,
+		ID:     season + ":" + tag,
+		Type:   "Cosmetic",
+		ItemID: tag,
+		Value:  1,
 	}
 }
 
@@ -205,7 +206,7 @@ func Challenges(now time.Time) map[string]any {
 				"startTime":      weekStart.Format(time.RFC3339),
 				"endTime":        weekEnd.Format(time.RFC3339),
 				"objectives": []map[string]any{
-					{"progressName": "missionsCompleted", "filterParts": []string{}, "requiredScore": 3},
+					{"progressName": "missionsCompleted", "type": "MissionCompleted", "filterParts": []any{}, "requiredScore": 3},
 				},
 				"rewards": []map[string]any{
 					{"id": prefix + "-missions-ap", "type": "Adventure_Points", "value": 1000},
@@ -219,7 +220,7 @@ func Challenges(now time.Time) map[string]any {
 				"startTime":      weekStart.Format(time.RFC3339),
 				"endTime":        weekEnd.Format(time.RFC3339),
 				"objectives": []map[string]any{
-					{"progressName": "mobsKilled", "filterParts": []string{}, "requiredScore": 250},
+					{"progressName": "mobsKilled", "type": "MobDeath", "filterParts": []any{}, "requiredScore": 250},
 				},
 				"rewards": []map[string]any{
 					{"id": prefix + "-mobs-ap", "type": "Adventure_Points", "value": 1000},
@@ -233,7 +234,7 @@ func Challenges(now time.Time) map[string]any {
 				"startTime":      weekStart.Format(time.RFC3339),
 				"endTime":        weekEnd.Format(time.RFC3339),
 				"objectives": []map[string]any{
-					{"progressName": "dailyTrialsCompleted", "filterParts": []string{}, "requiredScore": 2},
+					{"progressName": "dailyTrialsCompleted", "type": "TrialComplete", "filterParts": []any{}, "requiredScore": 2},
 				},
 				"rewards": []map[string]any{
 					{"id": prefix + "-trials-ap", "type": "Adventure_Points", "value": 1500},
