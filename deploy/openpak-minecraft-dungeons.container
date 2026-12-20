@@ -1,16 +1,26 @@
-# Example quadlet. Traefik terminates TLS for api.minecraftservices.com (console entrypoint,
-# -> :23520) and for signaling.minecraftservices.com on a 5443 entrypoint (-> :23521, websocket).
+# Example quadlet. Traefik terminates TLS for api.minecraftservices.com and
+# vex.minecraftservices.com (-> :23520, HTTP + WebSocket) and for
+# signaling.minecraftservices.com on a 5443 entrypoint (-> :23521, websocket).
 [Unit]
-Description=OpenPak Minecraft Dungeons services (API stand-in, signaling relay)
+Description=OpenPak Minecraft Dungeons & Dungeons II services (VEX/Spicewood backend, API stand-in, signaling relay)
 
 [Container]
 ContainerName=openpak-minecraft-dungeons
-Image=localhost/openpak-minecraft-dungeons:local
+Image=ghcr.io/openpak/minecraft-dungeons:latest
+AutoUpdate=registry
 Network=openpak.network
-# Response fixtures, re-read on every request: edit them while the game runs.
+# Response fixtures for Minecraft Dungeons 1, re-read on every request.
 Volume=%h/openpak/deploy/minecraft-dungeons/fixtures:/app/fixtures:ro,Z
+# Persistent signing key and Spicewood character save blobs.
+Volume=openpak-minecraft-dungeons:/app/data:U
 EnvironmentFile=%h/openpak/deploy/.env
+EnvironmentFile=%h/openpak/deploy/minecraft-dungeons.env
 Environment=DUNGEONS_API_ADDR=:23520 DUNGEONS_SIGNAL_ADDR=:23521 DUNGEONS_HEALTH_ADDR=:23522
+Environment=DUNGEONS_STORAGE_DIR=/app/data/blobs
+Environment=PLAYFAB_INTERNAL_URL=http://host.containers.internal:22651
+Environment=XBL_INTERNAL_URL=http://openpak-xbl:23513
+Environment=REWARDS_EVENTS_URL=http://openpak-rewards:20180
+Environment=DUNGEONS2_PUBLIC_HOST=vex.minecraftservices.com
 Environment=DUNGEONS_TURN_URLS=stun:turn.minecraftservices.com:3478,turn:turn.minecraftservices.com:3478
 # DUNGEONS_SIGNAL_HELLO=/app/fixtures/signal-hello.json once the credential frame is known.
 HealthCmd=["/dungeonsd","healthcheck"]

@@ -1,39 +1,47 @@
 # Minecraft Dungeons
 
-OpenPak's Minecraft Dungeons Server.
+OpenPak's Minecraft Dungeons & Minecraft Dungeons II Server.
 
 | | |
 | --- | --- |
-| Game | [Minecraft Dungeons](https://openpak.org/titles#t-22) |
+| Games | [Minecraft Dungeons](https://openpak.org/titles#t-22) (`01006C100EC08000`), Minecraft Dungeons II (`0100A7C01B792000`, verified against Switch `v1.2.2.0` / `v262144`) |
 | Networks | Nintendo Switch |
-| Title ID | `01006C100EC08000` |
 | Licence | AGPL-3.0-only |
 
 ## Networks
 
 | Network | Reached through | Also needs |
 | --- | --- | --- |
-| Nintendo Switch | Traefik (TLS for the two hosts below) | [`xbl`](https://github.com/openpak/xbl) |
+| Nintendo Switch | Traefik / `nx-baas` (`NX_MINECRAFT_DUNGEONS_URL`) | [`xbl`](https://github.com/openpak/xbl), [`playfab`](https://github.com/openpak/playfab) (`83156`), [`rewards`](https://github.com/openpak/rewards) |
 
 ## What it serves
 
 | Host | What | Served by |
 | --- | --- | --- |
-| `api.minecraftservices.com` | Service API stand-in: logged, answered from fixtures | `dungeonsd` |
-| `signaling.minecraftservices.com` | WebRTC signaling websocket with TURN credentials | `dungeonsd` |
+| `vex.minecraftservices.com`, `s2s-vex.minecraftservices.com` | Minecraft Dungeons II (`Spicewood`) VEX API: PlayFab/XBL login (`/login/playfab`), Nintendo entitlements, BOM config, OpenPak Rewards-backed cosmetics inventory (`/spicewood/profiles/inventory`) & promo code redemption (`/spicewood/codes/claim`), cloud heroes & signed SAS save blobs (`/spicewood/characters*`, `/spicewood/blobs/*`), parties/codes/guests/matchmaking (`/spicewood/parties/*`, `/spicewood/matchmaking`), Azure Web PubSub Reliable WebSocket (`json.reliable.webpubsub.azure.v1` at `/websocket/client/negotiate` + `/websocket/client`), and S2S dedicated game server control plane | `dungeonsd` `:23520` |
+| `api.minecraftservices.com` | Minecraft Dungeons 1 service API stand-in (logged, answered from fixtures) + Spicewood paths when addressed here | `dungeonsd` `:23520` |
+| `signaling.minecraftservices.com` | Minecraft Dungeons 1 WebRTC signaling websocket with TURN credentials | `dungeonsd` `:23521` |
 
 ## Run
 
 ```sh
-go run ./cmd/dungeonsd
+GOWORK=off go run ./cmd/dungeonsd
 ```
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `DUNGEONS_API_ADDR` | `:23520` | API listener |
-| `DUNGEONS_SIGNAL_ADDR` | `:23521` | Signaling websocket listener |
-| `DUNGEONS_HEALTH_ADDR` | `:23522` | `/health` and `/seen` |
-| `VOICE_TURN_SECRET` | unset | coturn secret for TURN REST credentials |
+| `DUNGEONS_API_ADDR` | `:23520` | HTTP/WebSocket listener (`api.minecraftservices.com` + `vex.minecraftservices.com`) |
+| `DUNGEONS_SIGNAL_ADDR` | `:23521` | Minecraft Dungeons 1 WebRTC signaling websocket listener |
+| `DUNGEONS_HEALTH_ADDR` | `:23522` | `/health`, `/healthz`, `/seen`, and `DELETE /internal/accounts/{id}/data` |
+| `DUNGEONS_DATABASE_URL` | *(empty = in-memory)* | PostgreSQL DSN (schema `spicewood`: characters, claimed codes) |
+| `DUNGEONS_STORAGE_DIR` | *(empty = in-memory)* | Persistent signing key (`spicewood.key`) + character save blobs (`blobs/`) |
+| `PLAYFAB_INTERNAL_URL` / `PLAYFAB_INTERNAL_KEY[_FILE]` | `http://openpak-playfab:22651` | `openpak/playfab` internal entity token verification (`83156`) |
+| `XBL_INTERNAL_URL` / `XBL_INTERNAL_KEY[_FILE]` | `http://openpak-xbl:23513` | `openpak/xbl` internal XSTS verification (`00000000497C1B94` / `1805509784`) |
+| `REWARDS_EVENTS_URL` / `REWARDS_EVENTS_KEY[_FILE]` | unset | OpenPak Rewards event emission and `minecraft-dungeons-2` cosmetics inventory |
+| `DUNGEONS2_GAME_SERVER_ADDR` / `DUNGEONS2_GAME_SERVER_REGION` | unset / `WestEurope` | Optional dedicated UE5 Spicewood game server `ip:port` (`GamePort` UDP) advertised on `Party:ServerReady` |
+| `DUNGEONS2_S2S_SECRET[_FILE]` | unset | Shared secret for S2S dedicated server control plane (`/spicewood/multiplayerapi/gamesessions/*`, `/spicewood/dev/parties/*/attach`) |
+| `ACCOUNT_ERASE_KEY[_FILE]` | unset | Bearer key for `DELETE /internal/accounts/{id}/data` on `:23522` |
+| `VOICE_TURN_SECRET` | unset | coturn secret for Minecraft Dungeons 1 TURN REST credentials |
 
 ## Docs
 

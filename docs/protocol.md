@@ -95,3 +95,56 @@ Switch v0 dump: Minecraft Dungeons `01006C100EC08000`, display version 1.0.0.6.0
   `0x2f781c4`). Confirm the exact wire value on an XSTS capture.
 - PlayFab verified absent (no SDK linked; pak hits are allowlist and stale uplugin text only, no
   TitleId).
+
+---
+
+## Minecraft Dungeons II (`0100A7C01B792000`, `v1.2.2.0`, codename `Spicewood`)
+
+Verified statically from Switch base (`v1.1.1.0`) + update `v1.2.2.0` (`v262144`, SDK `22.2.0.0`,
+`SwitchOneProgramId=0x0100a7c01b792000`, `SwitchTwoProgramId=0x04000d9025b16000`):
+
+- **Engine**: Unreal Engine 5 (`Chaos`, `Oodle`, custom `OnlineSubsystemSpicewood`, `USpicewoodNetDriver`
+  falling back to `IpNetDriver`). `bEnableNEXLibrary=false`.
+- **Identity & Auth**:
+  - Nintendo Switch Online BAAS (`nx-baas`) -> NSA ID token.
+  - PlayFab TitleId **`83156`** (`https://83156.playfabapi.com/`, staging `511EE`):
+    `/Client/LoginWithNintendoServiceAccount`, `/Client/LoginWithXbox`, `/Client/LinkXboxAccount`,
+    `/MultiplayerServer/ListQosServersForTitle`.
+  - Xbox Live (`openpak/xbl`, XAL remote-connect device-code flow): MSA Client ID
+    **`00000000497C1B94`**, Xbox Title ID **`0x6B9DE498`** (`1805509784`), SCID
+    **`00000000-0000-0000-0000-00006b9de498`**, XSTS relying party `rp://api.minecraftservices.com/`.
+- **VEX / Spicewood HTTP & WebSocket Backend** (`https://vex.minecraftservices.com`, served by
+  `dungeonsd` `:23520` via `internal/spicewood`):
+  - Headers: `Authorization: Bearer <jwt>`, `X-Client-Version`, `X-Client-Build-Number`,
+    `X-Client-Protocol-Version: 12`.
+  - Auth & legal: `POST /login/playfab` (`userName`, `access_token`, `expires_in`, `user_hash`,
+    `entitlements`), `GET/POST /spicewood/entitlement/nintendo` (`SPICEWOOD_DLC_1`, `SPICEWOOD_DLC_2`),
+    `GET /accessibility/dungeons`, `GET /terms/minecraft-dungeons`, `POST /api/v2/logs`.
+  - Online Data Tables (BOM): `GET /spicewood/config/bom/schedule`, `GET /spicewood/config/bomid/{id}`.
+  - Cosmetics & Rewards: `GET /spicewood/profiles/inventory` (`defaultInventory` + OpenPak Rewards-backed
+    `premiumInventory` containing gameplay tags for all 21 unlockable v1.2.2.0 Capes, Pets, and Skins),
+    `POST /spicewood/codes/claim` (`{"redeemCode":"..."}` -> `{"claimMessage":"...","entitlements":[...]}`).
+  - Cloud Heroes & Save Blobs: `GET /spicewood/characters`, `POST /spicewood/characters/online`,
+    `POST /spicewood/characters/offline`, `GET/DELETE /spicewood/characters/id/{id}`,
+    `PUT /spicewood/characters/loadout`, `PUT /spicewood/profiles/characters/primary`,
+    `POST /spicewood/characters/clone`, `POST /spicewood/characters/list/unknown`,
+    `DELETE /spicewood/characters/all/hard`, plus signed SAS blob `PUT/GET /spicewood/blobs/{id}`
+    preserving `x-ms-meta-*` headers.
+  - Parties, Invites & Matchmaking: `POST /spicewood/parties/`, `GET /spicewood/parties/{id}`,
+    `POST /spicewood/parties/join/code`, `POST /spicewood/parties/{id}/join`,
+    `PUT /spicewood/parties/{id}/type`, `PUT /spicewood/parties/{id}/partymembers`,
+    `DELETE /spicewood/parties/{id}/partymembers/{member}`, `POST .../kick`, `PUT .../owner`,
+    `POST/DELETE /spicewood/parties/{id}/guests`, `POST /spicewood/parties/{id}/gamesession`,
+    `POST /spicewood/invite/{id}/reject`, `POST/DELETE /spicewood/matchmaking/`.
+  - Push WebSocket: `POST/GET /websocket/client/negotiate` -> `WSS /websocket/client` speaking
+    Azure Web PubSub Reliable JSON (`json.reliable.webpubsub.azure.v1`: `system/connected`,
+    sequenced `message` events for `Party:*`, `Matchmaking:*`, `GameServer:ServerRequested`,
+    `Party:ServerReady`, plus `ping`/`pong` and `sequenceAck`).
+  - Dedicated Game Server S2S Control Plane: online game sessions require an authoritative
+    dedicated UE5 Spicewood server (`GameServerConnectionInfo` with `region`, `ipV4Address`,
+    and UDP `GamePort`). `dungeonsd` exposes `/spicewood/multiplayerapi/gamesessions/server/init`,
+    `/spicewood/multiplayerapi/gamesessions/partymembers/*`, `/spicewood/gameserver/characters/id/{id}`,
+    `/spicewood/server/event`, `/websocket/server/negotiate`, `/spicewood/dev/parties/{id}/attach`,
+    and optional static `DUNGEONS2_GAME_SERVER_ADDR`. When no dedicated UE5 server is attached,
+    `/gamesession` returns HTTP 503 `COULD_NOT_START_GAME_SERVER` cleanly (offline heroes and
+    local 4-player couch co-op continue to run locally on Switch).

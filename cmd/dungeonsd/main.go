@@ -1,11 +1,17 @@
-// Command dungeonsd serves Minecraft Dungeons' own online services for
-// OpenPak, traffic-first: api.minecraftservices.com (logged, answered from
-// fixtures) and the WebRTC signaling websocket with TURN credentials from
-// the shared coturn secret.
+// Command dungeonsd serves Minecraft Dungeons (01006C100EC08000) and
+// Minecraft Dungeons II (0100A7C01B792000, codename Spicewood) online services
+// for OpenPak:
+//   - :23520 — api.minecraftservices.com (Minecraft Dungeons 1 fixtures) +
+//     vex.minecraftservices.com / s2s-vex.minecraftservices.com (Minecraft
+//     Dungeons II full Spicewood VEX HTTP + Azure Web PubSub WebSocket backend)
+//   - :23521 — signaling.minecraftservices.com:5443/ws (Minecraft Dungeons 1
+//     WebRTC signaling websocket with coturn TURN REST credentials)
+//   - :23522 — /health, /healthz, /seen, and DELETE /internal/accounts/{id}/data
 package main
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -18,8 +24,11 @@ import (
 	"syscall"
 	"time"
 
+	emit "github.com/openpak/rewards-emit"
+
 	"github.com/openpak/minecraft-dungeons/internal/api"
 	sig "github.com/openpak/minecraft-dungeons/internal/signal"
+	"github.com/openpak/minecraft-dungeons/internal/spicewood"
 )
 
 var version = "dev"
@@ -29,6 +38,17 @@ func env(k, def string) string {
 		return v
 	}
 	return def
+}
+
+func secretEnv(valKey, fileKey string) string {
+	if p := strings.TrimSpace(os.Getenv(fileKey)); p != "" {
+		if b, err := os.ReadFile(p); err == nil {
+			if s := strings.TrimSpace(string(b)); s != "" {
+				return s
+			}
+		}
+	}
+	return strings.TrimSpace(os.Getenv(valKey))
 }
 
 func main() {
@@ -51,7 +71,7 @@ func main() {
 	}
 }
 
-// Handlers builds the two service handlers from the environment.
+// Handlers builds the Minecraft Dungeons 1 API stand-in and WebRTC signaling relay.
 func Handlers(log *slog.Logger) (*api.Handler, *sig.Relay) {
 	status, _ := strconv.Atoi(os.Getenv("DUNGEONS_DEFAULT_STATUS"))
 	a := &api.Handler{Log: log, FixtureDir: env("DUNGEONS_FIXTURES", "/app/fixtures"), DefaultStatus: status}
@@ -67,6 +87,82 @@ func Handlers(log *slog.Logger) (*api.Handler, *sig.Relay) {
 	return a, r
 }
 
+func buildSpicewood(ctx context.Context, log *slog.Logger) (*spicewood.Handler, func(), error) {
+	storageDir := env("DUNGEONS_STORAGE_DIR", "")
+	store, err := spicewood.OpenStore(ctx, os.Getenv("DUNGEONS_DATABASE_URL"), storageDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	signer, err := spicewood.OpenSigner(storageDir)
+	if err != nil {
+		store.Close()
+		return nil, nil, err
+	}
+
+	pfKey := secretEnv("PLAYFAB_INTERNAL_KEY", "PLAYFAB_INTERNAL_KEY_FILE")
+	if pfKey == "" {
+		pfKey = secretEnv("NX_INTERNAL_KEY", "NX_INTERNAL_KEY_FILE")
+	}
+	xblKey := secretEnv("XBL_INTERNAL_KEY", "XBL_INTERNAL_KEY_FILE")
+	if xblKey == "" {
+		xblKey = secretEnv("WEBSITE_INTERNAL_KEY", "WEBSITE_INTERNAL_KEY_FILE")
+	}
+	verifier := &spicewood.HTTPVerifier{
+		PlayFabURL: env("PLAYFAB_INTERNAL_URL", "http://openpak-playfab:22651"),
+		PlayFabKey: pfKey,
+		XBLURL:     env("XBL_INTERNAL_URL", "http://openpak-xbl:23513"),
+		XBLKey:     xblKey,
+	}
+
+	rewardsURL := strings.TrimSpace(os.Getenv("REWARDS_EVENTS_URL"))
+	rewardsKey := secretEnv("REWARDS_EVENTS_KEY", "REWARDS_EVENTS_KEY_FILE")
+	var rewardsClient *emit.Client
+	var invFetcher spicewood.InventoryFetcher
+	if rewardsURL != "" && rewardsKey != "" {
+		rewardsClient = emit.New(emit.Config{
+			URL:    rewardsURL,
+			Key:    rewardsKey,
+			Source: "minecraft-dungeons",
+		})
+		invFetcher = &spicewood.WalletInventory{
+			Wallet: &emit.Wallet{
+				Profile: emit.Profile{
+					Game:      spicewood.GameID,
+					Namespace: "switch",
+					Inventory: true,
+				},
+				URL: rewardsURL,
+				Key: rewardsKey,
+			},
+		}
+	}
+
+	wsHub := spicewood.NewWSHub()
+	pm := spicewood.NewPartyManager(wsHub, os.Getenv("DUNGEONS2_GAME_SERVER_ADDR"), env("DUNGEONS2_GAME_SERVER_REGION", "WestEurope"))
+
+	h := &spicewood.Handler{
+		Log:        log,
+		Store:      store,
+		Signer:     signer,
+		Verifier:   verifier,
+		WS:         wsHub,
+		Parties:    pm,
+		Inventory:  invFetcher,
+		Rewards:    rewardsClient,
+		S2SSecret:  secretEnv("DUNGEONS2_S2S_SECRET", "DUNGEONS2_S2S_SECRET_FILE"),
+		PublicHost: strings.TrimSpace(os.Getenv("DUNGEONS2_PUBLIC_HOST")),
+	}
+	cleanup := func() {
+		if rewardsClient != nil {
+			fctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			rewardsClient.Close(fctx)
+			cancel()
+		}
+		store.Close()
+	}
+	return h, cleanup, nil
+}
+
 func run(log *slog.Logger) error {
 	a, r := Handlers(log)
 	if r.TURNSecret == "" {
@@ -74,6 +170,24 @@ func run(log *slog.Logger) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	sw, cleanupSW, err := buildSpicewood(ctx, log)
+	if err != nil {
+		return err
+	}
+	defer cleanupSW()
+
+	// Route Minecraft Dungeons II (vex.minecraftservices.com + /spicewood/* +
+	// /login/playfab + /websocket/*) to Spicewood, and Minecraft Dungeons 1
+	// requests to the fixture stand-in.
+	apiRouter := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if spicewood.IsSpicewoodRequest(req) {
+			sw.ServeHTTP(w, req)
+			return
+		}
+		a.ServeHTTP(w, req)
+	})
+
 	errc := make(chan error, 3)
 	var servers []*http.Server
 	listen := func(name, addr string, h http.Handler) error {
@@ -91,18 +205,57 @@ func run(log *slog.Logger) error {
 		}()
 		return nil
 	}
-	if err := listen("api", env("DUNGEONS_API_ADDR", ":23520"), a); err != nil {
+	if err := listen("api", env("DUNGEONS_API_ADDR", ":23520"), apiRouter); err != nil {
 		return err
 	}
 	if err := listen("signal", env("DUNGEONS_SIGNAL_ADDR", ":23521"), r); err != nil {
 		return err
 	}
+
+	eraseKey := secretEnv("ACCOUNT_ERASE_KEY", "ACCOUNT_ERASE_KEY_FILE")
 	hm := http.NewServeMux()
-	hm.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) })
+	okHealth := func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) }
+	hm.HandleFunc("/health", okHealth)
+	hm.HandleFunc("/healthz", okHealth)
 	hm.HandleFunc("/seen", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"api": a.Seen(), "signal_live": r.Live()})
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"api":               a.Seen(),
+			"signal_live":       r.Live(),
+			"spicewood_ws_live": sw.WS.LiveClients(),
+		})
 	})
+	hm.HandleFunc("/internal/accounts/", func(w http.ResponseWriter, req *http.Request) {
+		if req.Method != http.MethodDelete || !strings.HasSuffix(req.URL.Path, "/data") {
+			http.NotFound(w, req)
+			return
+		}
+		if eraseKey == "" {
+			http.Error(w, "account erasure not configured", http.StatusServiceUnavailable)
+			return
+		}
+		got := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
+		if len(got) != len(eraseKey) || subtle.ConstantTimeCompare([]byte(got), []byte(eraseKey)) != 1 {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		acctID := strings.TrimSuffix(strings.TrimPrefix(req.URL.Path, "/internal/accounts/"), "/data")
+		acctID = strings.Trim(acctID, "/")
+		if acctID == "" {
+			http.Error(w, "missing account id", http.StatusBadRequest)
+			return
+		}
+		rows, err := sw.EraseAccount(req.Context(), acctID)
+		if err != nil {
+			log.Error("account erase failed", "err", err)
+			http.Error(w, "erase failed", http.StatusInternalServerError)
+			return
+		}
+		log.Info("account erased", "service", "minecraft-dungeons", "rows", rows)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"service": "minecraft-dungeons", "rows": rows})
+	})
+
 	if err := listen("health", env("DUNGEONS_HEALTH_ADDR", ":23522"), hm); err != nil {
 		return err
 	}
@@ -114,7 +267,7 @@ func run(log *slog.Logger) error {
 	sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for _, s := range servers {
-		s.Shutdown(sctx)
+		_ = s.Shutdown(sctx)
 	}
 	return nil
 }
