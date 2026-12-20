@@ -66,7 +66,7 @@ type SeasonReward struct {
 	RewardID string `json:"rewardId"`
 	Type     string `json:"type"`
 	ItemID   string `json:"itemId,omitempty"`
-	Value    string `json:"value,omitempty"`
+	Value    int64  `json:"value,omitempty"`
 }
 
 // SeasonTier defines an AP threshold and its free/paid rewards.
@@ -90,7 +90,7 @@ func cosmeticReward(season, tag string) SeasonReward {
 		RewardID: season + ":" + tag,
 		Type:     "Cosmetic",
 		ItemID:   tag,
-		Value:    tag,
+		Value:    1,
 	}
 }
 
@@ -203,7 +203,7 @@ func Challenges(now time.Time) map[string]any {
 					{"progressName": "missionsCompleted", "filterParts": []string{}, "requiredScore": 3},
 				},
 				"rewards": []map[string]any{
-					{"id": prefix + "-missions-ap", "type": "Adventure_Points", "value": "1000"},
+					{"id": prefix + "-missions-ap", "type": "Adventure_Points", "value": 1000},
 				},
 			},
 			{
@@ -217,7 +217,7 @@ func Challenges(now time.Time) map[string]any {
 					{"progressName": "mobsKilled", "filterParts": []string{}, "requiredScore": 250},
 				},
 				"rewards": []map[string]any{
-					{"id": prefix + "-mobs-ap", "type": "Adventure_Points", "value": "1000"},
+					{"id": prefix + "-mobs-ap", "type": "Adventure_Points", "value": 1000},
 				},
 			},
 			{
@@ -231,7 +231,7 @@ func Challenges(now time.Time) map[string]any {
 					{"progressName": "dailyTrialsCompleted", "filterParts": []string{}, "requiredScore": 2},
 				},
 				"rewards": []map[string]any{
-					{"id": prefix + "-trials-ap", "type": "Adventure_Points", "value": "1500"},
+					{"id": prefix + "-trials-ap", "type": "Adventure_Points", "value": 1500},
 				},
 			},
 		},

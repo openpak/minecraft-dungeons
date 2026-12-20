@@ -466,7 +466,7 @@ func (h *Handler) handleGetRewards(w http.ResponseWriter, r *http.Request) {
 		Type     string `json:"type"`
 		State    string `json:"state"`
 		ItemID   string `json:"itemId,omitempty"`
-		Value    string `json:"value,omitempty"`
+		Value    int64  `json:"value"`
 	}
 	seenID := map[string]bool{}
 	rewards := make([]rewardWire, 0)
@@ -492,7 +492,7 @@ func (h *Handler) handleGetRewards(w http.ResponseWriter, r *http.Request) {
 				Type:     "Cosmetic",
 				State:    state,
 				ItemID:   tag,
-				Value:    tag,
+				Value:    1,
 			})
 		}
 	}
