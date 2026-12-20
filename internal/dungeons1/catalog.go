@@ -271,14 +271,17 @@ func DailyTrials(now time.Time, completed map[string]bool) map[string]any {
 		trials = append(trials, map[string]any{
 			"id":             id,
 			"type":           "daily",
-			"startDate":      dayStart.Format(time.RFC3339),
-			"endDate":        dayEnd.Format(time.RFC3339),
+			"startDate":      dayStart.Format("2006-01-02"),
+			"endDate":        dayEnd.Format("2006-01-02"),
 			"completed":      completed[id],
 			"mission":        m.Mission,
 			"extraChallenge": slot == 2,
 			"missionGroup":   m.MissionGroup,
 			"theme":          m.Theme,
-			"rules":          []map[string]any{},
+			"rules": map[string]any{
+				"modifiers": []any{},
+				"rewards":   []any{},
+			},
 		})
 	}
 	return map[string]any{"trials": trials}
