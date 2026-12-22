@@ -234,7 +234,11 @@ func (r *Relay) registerAlias(s *sock, name string) {
 		if existing == s {
 			return
 		}
-		return
+		// Allow the same authenticated XMPP user to take over its own aliases
+		// after a console sleep/reconnect before the stale socket times out.
+		if s.xmppUser == "" || !strings.EqualFold(existing.xmppUser, s.xmppUser) {
+			return
+		}
 	}
 	if len(s.names)-1 >= MaxAliasesPerSocket {
 		return

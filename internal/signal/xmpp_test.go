@@ -140,3 +140,39 @@ func TestXMPPRelayGenRelayTokenAndMessageForwarding(t *testing.T) {
 		}
 	}
 }
+
+func TestXMPPReconnectTakesOverAliasAndBlocksCrossUserHijack(t *testing.T) {
+	r := &Relay{
+		Log:        slog.New(slog.NewJSONHandler(&syncBuf{}, nil)),
+		TURNSecret: "secret",
+		TURNURLs:   []string{"turn:turn.minecraftservices.com:3478"},
+		TURNTTL:    time.Hour,
+	}
+	srv := httptest.NewServer(r)
+	defer srv.Close()
+
+	// Host connects, then reconnects on a new socket before the old socket closes.
+	oldHost := dialXMPP(t, srv, "/ws")
+	hostJID := xmppLogin(t, oldHost, "2535400000000010", "switch")
+
+	newHost := dialXMPP(t, srv, "/ws")
+	defer newHost.c.Close()
+	_ = xmppLogin(t, newHost, "2535400000000010", "switch")
+
+	// Closing the stale socket must not remove the live socket's alias.
+	oldHost.c.Close()
+	time.Sleep(30 * time.Millisecond)
+
+	// Joiner sends SDP to hostJID and must reach newHost.
+	join := dialXMPP(t, srv, "/ws")
+	defer join.c.Close()
+	_ = xmppLogin(t, join, "2535400000000020", "switch")
+	// Attempt to bind an alias owned by another user via JSON alias is blocked.
+	r.registerAlias(&sock{id: "evil", xmppUser: "2535400000000099"}, hostJID)
+
+	join.send(`<message to='` + hostJID + `' type='chat'><body>CONNECTREQUEST 77</body></message>`)
+	got := newHost.recv(t)
+	if !strings.Contains(got, "CONNECTREQUEST 77") {
+		t.Fatalf("newHost did not receive message after reconnect: %s", got)
+	}
+}

@@ -5,6 +5,7 @@ of truth; this file is the readable summary.
 
 ## Unreleased
 
+- **`internal/signal`**: allow an authenticated XMPP user (`xmppUser`) to take over its own JID aliases on reconnect before a stale socket times out, while continuing to reject cross-user alias hijacking.
 - **`internal/dungeons1`**: implement the native Minecraft Dungeons 1 (Switch `01006C100EC08000`, `v1.17.0.0`) LiveOps backend on `api.minecraftservices.com` / `api-staging.minecraftservices.com` and `launchercontent.mojang.com` (`openpak/prds#638`, `openpak/prds#639`):
   - XBL (`000000004426B87D` / `1739375565`) and PlayFab (`C839E`) token verification on `POST /dungeons/login/` with HS256 Bearer JWT issuance and `game_sessions.minecraft-dungeons` Rewards tracking.
   - Nintendo entitlements (`/entitlements/nintendo`), Adventure Points game config (`/dungeons/config/game`), permanently active Seasons 1–3 ladders (`/dungeons/config/seasons`, `/dungeons/seasons/ping`), weekly rotating Challenges (`/dungeons/challenges`), full 30-floor Tower layouts & embedded 157-group mob-group table (`/dungeons/config/tower`, `/dungeons/config/tower/mobgroups`), Daily Trials (`/trials/open/game/*`, `/trials/game/*`, `/trials/complete/`), in-game news & map popups (`/dungeonsNewsInGame/*`, `/dungeonsMapPopupInGame/*`), accessibility, and terms.
