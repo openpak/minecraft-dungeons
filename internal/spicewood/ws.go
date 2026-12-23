@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -27,6 +28,7 @@ type wsClient struct {
 
 // WSHub manages Azure Web PubSub Reliable JSON client and server WebSockets.
 type WSHub struct {
+	Log     *slog.Logger
 	mu      sync.RWMutex
 	clients map[string]map[*wsClient]bool // accountID -> set of live client sockets
 	servers map[string]*wsClient          // serverID -> live dedicated server socket
@@ -51,7 +53,13 @@ func randHex(n int) string {
 func (h *WSHub) ServeClientWS(w http.ResponseWriter, r *http.Request, id *Identity) {
 	conn, err := ws.Accept(w, r, azureWebPubSubProto)
 	if err != nil {
+		if h.Log != nil {
+			h.Log.Warn("spicewood ws accept failed", "err", err, "upgrade", r.Header.Get("Upgrade"), "conn", r.Header.Get("Connection"), "proto", r.Header.Get("Sec-WebSocket-Protocol"))
+		}
 		return
+	}
+	if h.Log != nil {
+		h.Log.Info("spicewood ws accepted", "profile", id.ProfileID, "proto", conn.Protocol, "req_proto", r.Header.Get("Sec-WebSocket-Protocol"))
 	}
 	cl := &wsClient{
 		accountID: id.AccountID,
@@ -111,6 +119,9 @@ func (h *WSHub) ServeClientWS(w http.ResponseWriter, r *http.Request, id *Identi
 	for {
 		op, msg, err := conn.Read()
 		if err != nil {
+			if h.Log != nil {
+				h.Log.Info("spicewood ws closed", "profile", id.ProfileID, "err", err)
+			}
 			return
 		}
 		if op != ws.OpText {
@@ -121,6 +132,9 @@ func (h *WSHub) ServeClientWS(w http.ResponseWriter, r *http.Request, id *Identi
 			continue
 		}
 		typ, _ := frame["type"].(string)
+		if h.Log != nil {
+			h.Log.Info("spicewood ws rx", "profile", id.ProfileID, "type", typ, "len", len(msg))
+		}
 		switch strings.ToLower(typ) {
 		case "ping":
 			pong, _ := json.Marshal(map[string]any{"type": "pong"})
@@ -197,7 +211,8 @@ func (h *WSHub) Push(accountID, category, eventType string, payload any) {
 	}
 	h.mu.RUnlock()
 
-	now := time.Now().UTC().Format(time.RFC3339Nano)
+	bodyBytes, _ := json.Marshal(payload)
+	bodyStr := string(bodyBytes)
 	for _, cl := range targets {
 		seq := cl.seq.Add(1)
 		env := map[string]any{
@@ -206,10 +221,10 @@ func (h *WSHub) Push(accountID, category, eventType string, payload any) {
 			"dataType":   "json",
 			"sequenceId": seq,
 			"data": map[string]any{
-				"category":  category,
-				"type":      eventType,
-				"createdAt": now,
-				"event":     payload,
+				"topic":     category,
+				"event":     eventType,
+				"body":      bodyStr,
+				"requestId": "",
 			},
 		}
 		b, err := json.Marshal(env)

@@ -142,6 +142,7 @@ func buildSpicewood(ctx context.Context, log *slog.Logger) (*spicewood.Handler, 
 	}
 
 	wsHub := spicewood.NewWSHub()
+	wsHub.Log = log
 	region := env("DUNGEONS2_GAME_SERVER_REGION", "WestEurope")
 	pm := spicewood.NewPartyManager(wsHub, os.Getenv("DUNGEONS2_GAME_SERVER_ADDR"), region)
 

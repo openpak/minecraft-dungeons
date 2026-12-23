@@ -261,6 +261,7 @@ func (h *Handler) dispatch(w http.ResponseWriter, r *http.Request, path, lower s
 	case lower == "/websocket/client":
 		id, err := h.authenticate(r)
 		if err != nil {
+			h.log().Warn("spicewood ws auth failed", "err", err, "has_token_q", r.URL.Query().Get("token") != "", "has_auth_hdr", r.Header.Get("Authorization") != "")
 			writeSpicewoodError(w, http.StatusUnauthorized, "UNAUTHORIZED", "invalid websocket token")
 			return
 		}

@@ -292,8 +292,8 @@ func TestSpicewoodFullFlowLoginCosmeticsCharactersSASPartiesAndErase(t *testing.
 	partyID := party["id"].(string)
 	partyCode := party["code"].(string)
 	createdEvt := readWSFrame(t, wsConn, wsBR)
-	if createdEvt["type"] != "message" || createdEvt["data"].(map[string]any)["type"] != "PartyCreated" {
-		t.Fatalf("expected PartyCreated push, got %v", createdEvt)
+	if createdEvt["type"] != "message" || createdEvt["data"].(map[string]any)["topic"] != "Party" || createdEvt["data"].(map[string]any)["event"] != "PartyCreated" {
+		t.Fatalf("expected Party/PartyCreated push, got %v", createdEvt)
 	}
 
 	st, joined := doJSON(t, "POST", ts.URL+"/spicewood/parties/join/code", tokBob, map[string]any{"code": partyCode})
@@ -301,7 +301,7 @@ func TestSpicewoodFullFlowLoginCosmeticsCharactersSASPartiesAndErase(t *testing.
 		t.Fatalf("bob join by code: %d %v", st, joined)
 	}
 	joinEvt := readWSFrame(t, wsConn, wsBR)
-	if joinEvt["data"].(map[string]any)["type"] != "PlayerJoined" {
+	if joinEvt["data"].(map[string]any)["event"] != "PlayerJoined" {
 		t.Fatalf("expected PlayerJoined push, got %v", joinEvt)
 	}
 
@@ -311,14 +311,14 @@ func TestSpicewoodFullFlowLoginCosmeticsCharactersSASPartiesAndErase(t *testing.
 		t.Fatalf("expected COULD_NOT_START_GAME_SERVER, got %d %v", st, gsErr)
 	}
 	reqEvt := readWSFrame(t, wsConn, wsBR)
-	if reqEvt["data"].(map[string]any)["type"] != "ServerRequested" {
+	if reqEvt["data"].(map[string]any)["event"] != "ServerRequested" {
 		t.Fatalf("expected ServerRequested push, got %v", reqEvt)
 	}
 
 	// 7. Attach a dedicated UE5 server via S2S /spicewood/dev/parties/{id}/attach -> emits Party:ServerReady.
 	attachBody, _ := json.Marshal(GameSessionInfo{
 		Region:      "WestEurope",
-		IPv4Address: "145.241.199.19",
+		IPv4Address: "198.51.100.42",
 		Ports:       []GamePortInfo{{Name: "GamePort", Port: 7777, Protocol: "UDP"}},
 	})
 	attachReq, _ := http.NewRequest("POST", ts.URL+"/spicewood/dev/parties/"+partyID+"/attach", bytes.NewReader(attachBody))
@@ -329,8 +329,12 @@ func TestSpicewoodFullFlowLoginCosmeticsCharactersSASPartiesAndErase(t *testing.
 	}
 	attachResp.Body.Close()
 	readyEvt := readWSFrame(t, wsConn, wsBR)
-	if readyEvt["data"].(map[string]any)["type"] != "ServerReady" {
-		t.Fatalf("expected ServerReady push, got %v", readyEvt)
+	dataMap := readyEvt["data"].(map[string]any)
+	if dataMap["topic"] != "Party" || dataMap["event"] != "ServerReady" {
+		t.Fatalf("expected Party/ServerReady push, got %v", readyEvt)
+	}
+	if bodyStr, ok := dataMap["body"].(string); !ok || !strings.Contains(bodyStr, "198.51.100.42") {
+		t.Fatalf("expected JSON body string with server IP, got %v", dataMap["body"])
 	}
 
 	// 8. Account erasure removes Alice's characters, blobs, claimed codes, and closes sockets.
