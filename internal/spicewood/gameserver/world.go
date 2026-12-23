@@ -178,11 +178,10 @@ func defaultHeroEquipment(playerID int32, slotIdx int) []ue5.InventorySlotEntry 
 		mkEquipSlot("SW.ItemSlot.Equipment.MeleeWeapon", "SW.Item.Property.MeleeWeapon", "SW.Item.Sword", 1),
 		mkEquipSlot("SW.ItemSlot.Equipment.RangedWeapon", "SW.Item.Property.RangedWeapon", "SW.Item.Bow", 2),
 		mkEquipSlot("SW.ItemSlot.Equipment.Armor.Chest", "SW.Item.Property.Armor.Chest", "SW.Item.ScampChest", 3),
-		mkEquipSlot("SW.ItemSlot.Equipment.Artifact.Slot0", "SW.Item.Property.Artifact", "SW.Item.Artifact.RallyingHorn", 4),
-		mkEquipSlot("SW.ItemSlot.Equipment.Artifact.Slot1", "SW.Item.Property.Artifact", "SW.Item.Artifact.TotemOfRegeneration", 5),
-		mkEquipSlot("SW.ItemSlot.Equipment.Artifact.Slot2", "SW.Item.Property.Artifact", "SW.Item.Artifact.SoulHarvester", 6),
-		mkBagSlot("SW.ItemSlot.Inventory.MeleeWeapon", "SW.Item.Property.MeleeWeapon", "SW.Item.Axe", 7),
-		mkBagSlot("SW.ItemSlot.Inventory.RangedWeapon", "SW.Item.Property.RangedWeapon", "SW.Item.Crossbow", 8),
+		mkEquipSlot("SW.ItemSlot.Equipment.Artifact.Slot1", "SW.Item.Property.Artifact", "SW.Item.Artifact.RallyingHorn", 4),
+		mkBagSlot("SW.ItemSlot.Inventory.MeleeWeapon", "SW.Item.Property.MeleeWeapon", "SW.Item.Axe", 5),
+		mkBagSlot("SW.ItemSlot.Inventory.RangedWeapon", "SW.Item.Property.RangedWeapon", "SW.Item.Crossbow", 6),
+		mkBagSlot("SW.ItemSlot.Inventory.Artifact", "SW.Item.Property.Artifact", "SW.Item.Artifact.TotemOfRegeneration", 7),
 	}
 }
 
@@ -489,10 +488,14 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	s.sendBunch(peer, ue5.BuildSubobjectFieldBunch(heroCh, allocSeq(heroCh), nil, heroASCGUID, ue5.FieldASCActivatableAbilities, ue5.ASCMaxNetFieldIndex, abDelta, abDeltaBits))
 
 	// Build & send 9: Export UInventoryManagerComponent class NetGUID in a
-	// standalone export bunch, spawn ServerComponent UInventoryManagerComponent
-	// in its own small non-partial bunch so RegisterComponent/BeginPlay run
-	// cleanly, then replicate starter equipped gear + bag items in a separate
-	// CustomDelta bunch.
+	// standalone non-partial export bunch, then spawn UInventoryManagerComponent
+	// WITH its initial ReplicatedItems CustomDelta block in the SAME bunch
+	// (HasPackageMapExports=false so SplitBunch reassembles cleanly). Replicating
+	// starter slots BEFORE RegisterComponent/BeginPlay (0x524b338 -> 0x52487d0 ->
+	// 0x525bca0) prevents BeginPlay from pre-inserting empty ReplicationID=-1
+	// equipment slots ahead of ours in FindSlot (0x524a9e0) and allows
+	// UEquipmentDisplayComponent (0x522f4b0) to attach 3D weapon/armor meshes on
+	// initial BeginPlay.
 	if len(heroInvExports) > 0 {
 		s.sendBunch(peer, ue5.BuildNetGUIDExportBunch(heroCh, allocSeq(heroCh), heroInvExports))
 	}
@@ -500,9 +503,8 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	invRep.WriteBool(ue5.RepComponentIsActive, true)
 	invRep.WriteBool(ue5.RepComponentReplicates, true)
 	invRepData, invRepBits := invRep.Finish()
-	s.sendBunch(peer, ue5.BuildDynamicSubobjectBunch(heroCh, allocSeq(heroCh), nil, heroInvGUID, guidClassInventoryManager, invRepData, invRepBits, 0, nil, 0))
 	invDelta, invDeltaBits := ue5.BuildInventoryReplicatedItemsDeltaPayload(1, defaultHeroEquipment(playerID, slot))
-	s.sendBunch(peer, ue5.BuildDynamicSubobjectFieldBunch(heroCh, allocSeq(heroCh), nil, heroInvGUID, guidClassInventoryManager, ue5.FieldInventoryReplicatedItems, ue5.InventoryMaxNetFieldIndex, invDelta, invDeltaBits))
+	s.sendBunch(peer, ue5.BuildDynamicSubobjectWithCustomDeltaBunch(heroCh, allocSeq(heroCh), nil, heroInvGUID, guidClassInventoryManager, invRepData, invRepBits, ue5.FieldInventoryReplicatedItems, ue5.InventoryMaxNetFieldIndex, invDelta, invDeltaBits))
 
 	// Fallback timer: normally ServerAcknowledgePossession triggers dismissal
 	// immediately once the client finishes streaming Overworld sublevels (up to

@@ -1137,18 +1137,19 @@ func BuildASCClientActivateAbilitySucceedBunch(chIndex, chSeq uint32, ascGUID ui
 }
 
 // ItemData models Spicewood FItemData (verified against FItemData::NetSerialize
-// 0x4530684 and FItemProgression::NetSerialize 0x45abb60).
+// 0x45ac070 and FItemProgression::NetSerialize 0x45abb60; ItemPower at +0x5c/+0x60
+// is IEEE 754 float32, verified in 0x523e484, 0x5249bc0, 0x524f8b0).
 type ItemData struct {
-	TypeTag         string // e.g. "SW.Item.Sword"
-	SessionUID      uint64 // unique per-session item ID
-	OwningPlayerID  int32  // 0 if unowned
-	RarityTag       string // e.g. "SW.Rarity.Common"
-	ItemPower       int32  // Base & current item power
-	Level           uint8  // 2-bit ItemProgression.CurrentLevel (0..3)
+	TypeTag         string  // e.g. "SW.Item.Sword"
+	SessionUID      uint64  // unique per-session item ID
+	OwningPlayerID  int32   // 0 if unowned
+	RarityTag       string  // e.g. "SW.Rarity.Common"
+	ItemPower       float32 // Base & current item power (float32 at +0x5c/+0x60)
+	Level           uint8   // 2-bit ItemProgression.CurrentLevel (0..3)
 	PickupTimestamp uint64
 }
 
-// WriteItemData serializes Spicewood FItemData::NetSerialize (0x4530684).
+// WriteItemData serializes Spicewood FItemData::NetSerialize (0x45ac070).
 func WriteItemData(w *BitWriter, it ItemData) {
 	w.WriteGameplayTag(it.TypeTag)
 	w.WriteUint64(it.SessionUID)
@@ -1159,21 +1160,21 @@ func WriteItemData(w *BitWriter, it ItemData) {
 		w.WriteBit(0)
 	}
 	w.WriteGameplayTag(it.RarityTag)
-	w.WriteIntPacked(0)         // EffectsNum = 0
-	w.WriteUint8(0)             // EffectRerolls = 0
-	w.WriteInt32(it.ItemPower)  // ItemPower base (+0x5c)
-	w.WriteInt32(it.ItemPower)  // ItemPower current (+0x60)
+	w.WriteIntPacked(0)                      // EffectsNum = 0
+	w.WriteUint8(0)                          // EffectRerolls = 0
+	w.WriteUint32(math.Float32bits(it.ItemPower)) // ItemPower base (+0x5c, float32)
+	w.WriteUint32(math.Float32bits(it.ItemPower)) // ItemPower current (+0x60, float32)
 	// ItemProgression (0x45abb60): 2-bit CurrentLevel, 1-bit hasXP=0, 2-bit ArrayNum=0
 	w.WriteBits(uint64(it.Level&3), 2)
-	w.WriteBit(0) // CurrentXP == 0
+	w.WriteBit(0)     // CurrentXP == 0
 	w.WriteBits(0, 2) // LevelEffects ArrayNum = 0
 	// 3 tag-flag bits (g_b029c20, g_b029c28, g_b029c30)
 	w.WriteBit(0)
 	w.WriteBit(0)
 	w.WriteBit(0)
-	w.WriteBit(0)            // TargetSlotOverride = none
-	w.WriteGameplayTag("")   // DropSource = NAME_None
-	w.WriteBit(0)            // QuestSource = none
+	w.WriteBit(0)          // TargetSlotOverride = none
+	w.WriteGameplayTag("") // DropSource = NAME_None
+	w.WriteBit(0)          // QuestSource = none
 	w.WriteUint64(it.PickupTimestamp)
 }
 

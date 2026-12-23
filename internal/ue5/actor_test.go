@@ -844,13 +844,40 @@ func TestInventoryManagerDynamicSubobjectWithCustomDelta(t *testing.T) {
 				SessionUID:     1001,
 				OwningPlayerID: 1,
 				RarityTag:      "SW.Rarity.Common",
-				ItemPower:      12,
+				ItemPower:      12.0,
 				Level:          1,
 			},
 			StackCount:   1,
 			EquippedSlot: "SW.ItemSlot.Equipment.MeleeWeapon",
 		}},
 	}})
+	// Verify FItemData.ItemPower encodes as IEEE 754 float32 (0x41400000 for 12.0).
+	iw := NewBitWriter(256)
+	WriteItemData(iw, ItemData{
+		TypeTag:        "SW.Item.Sword",
+		SessionUID:     1001,
+		OwningPlayerID: 1,
+		RarityTag:      "SW.Rarity.Common",
+		ItemPower:      12.0,
+		Level:          1,
+	})
+	ir := NewBitReader(iw.Bytes(), iw.NumBits())
+	_, _ = ir.ReadBits(2) // TypeTag flags
+	_, _ = ir.ReadFName()
+	uid, _ := ir.ReadUint64()
+	hasOwn, _ := ir.ReadBit()
+	ownID, _ := ir.ReadInt32()
+	_, _ = ir.ReadBits(2) // RarityTag flags
+	_, _ = ir.ReadFName()
+	effNum, _ := ir.ReadIntPacked()
+	rerolls, _ := ir.ReadUint8()
+	basePow, _ := ir.ReadUint32()
+	curPow, _ := ir.ReadUint32()
+	if uid != 1001 || hasOwn != 1 || ownID != 1 || effNum != 0 || rerolls != 0 ||
+		math.Float32frombits(basePow) != 12.0 || math.Float32frombits(curPow) != 12.0 {
+		t.Fatalf("FItemData float32 ItemPower mismatch: uid=%d own=%d/%d eff=%d rer=%d base=%v cur=%v",
+			uid, hasOwn, ownID, effNum, rerolls, math.Float32frombits(basePow), math.Float32frombits(curPow))
+	}
 	b := BuildDynamicSubobjectWithCustomDeltaBunch(7, 12, []NetGUIDExport{
 		{GUID: 25, OuterGUID: 0, Path: "/Script/InventorySystem"},
 		{GUID: 27, OuterGUID: 25, Path: "InventoryManagerComponent"},
