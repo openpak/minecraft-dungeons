@@ -146,6 +146,18 @@ type NewActorParams struct {
 	ChannelOpenTail []byte
 }
 
+// WritePackedVectorLWC serializes an FVector using UE 5.6 ReadPackedVector<10>
+// (0x27108e0 -> 0x109b7a0) in full double precision: 7-bit Flags=0x40 (Bits=0,
+// bUseDoubles=1) followed by 3x IEEE-754 float64 (X, Y, Z). This avoids the
+// ArVer.FileVersionUE5 < 1004 float32 fallback in operator<<(FArchive&, FVector&)
+// at 0x1651e0 when bUseQuantized=0 on net connections.
+func WritePackedVectorLWC(w *BitWriter, v Vec3) {
+	w.WriteInt(0x40, 0x80) // 7 bits: Bits=0, bUseDoubles=1 -> 192-bit 3x float64 (0x109b938)
+	w.WriteFloat64(v.X)
+	w.WriteFloat64(v.Y)
+	w.WriteFloat64(v.Z)
+}
+
 // WriteNewActorHeader serializes UPackageMapClient::SerializeNewActor for a
 // dynamically spawned actor plus optional Actor::OnActorChannelOpen payload.
 // Verified against Switch v1.2.2.0 0x2eb26c0 (EngineNetVer 42 > 12).
@@ -156,10 +168,8 @@ func WriteNewActorHeader(w *BitWriter, p NewActorParams) {
 
 	if p.HasLocation {
 		w.WriteBit(1) // bSerializeLocation = 1
-		w.WriteBit(0) // bUseQuantized = 0 -> raw 3x float64 (LWC FVector)
-		w.WriteFloat64(p.Location.X)
-		w.WriteFloat64(p.Location.Y)
-		w.WriteFloat64(p.Location.Z)
+		w.WriteBit(1) // bUseQuantized = 1 -> ReadPackedVector<10> (0x27108e0 -> 0x109b7a0)
+		WritePackedVectorLWC(w, p.Location)
 	} else {
 		w.WriteBit(0)
 	}
@@ -168,20 +178,16 @@ func WriteNewActorHeader(w *BitWriter, p NewActorParams) {
 
 	if p.HasScale {
 		w.WriteBit(1)
-		w.WriteBit(0) // raw 3x float64
-		w.WriteFloat64(p.Scale.X)
-		w.WriteFloat64(p.Scale.Y)
-		w.WriteFloat64(p.Scale.Z)
+		w.WriteBit(1) // bUseQuantized = 1 -> ReadPackedVector<10>
+		WritePackedVectorLWC(w, p.Scale)
 	} else {
 		w.WriteBit(0)
 	}
 
 	if p.HasVelocity {
 		w.WriteBit(1)
-		w.WriteBit(0) // raw 3x float64
-		w.WriteFloat64(p.Velocity.X)
-		w.WriteFloat64(p.Velocity.Y)
-		w.WriteFloat64(p.Velocity.Z)
+		w.WriteBit(1) // bUseQuantized = 1 -> ReadPackedVector<10>
+		WritePackedVectorLWC(w, p.Velocity)
 	} else {
 		w.WriteBit(0)
 	}

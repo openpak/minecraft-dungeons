@@ -85,11 +85,12 @@ func TestWriteNewActorHeaderWithLocationAndTail(t *testing.T) {
 	}
 	hasLoc, _ := r.ReadBit()
 	useQuant, _ := r.ReadBit()
+	vecFlags, _ := r.ReadInt(0x80)
 	x, _ := r.ReadFloat64()
 	y, _ := r.ReadFloat64()
 	z, _ := r.ReadFloat64()
-	if hasLoc != 1 || useQuant != 0 || x != 100.5 || y != -250.25 || z != 300.0 {
-		t.Fatalf("Location mismatch: hasLoc=%d quant=%d vec=(%v,%v,%v)", hasLoc, useQuant, x, y, z)
+	if hasLoc != 1 || useQuant != 1 || vecFlags != 0x40 || x != 100.5 || y != -250.25 || z != 300.0 {
+		t.Fatalf("Location mismatch: hasLoc=%d quant=%d flags=%#x vec=(%v,%v,%v)", hasLoc, useQuant, vecFlags, x, y, z)
 	}
 	hasRot, _ := r.ReadBit()
 	hasScale, _ := r.ReadBit()
