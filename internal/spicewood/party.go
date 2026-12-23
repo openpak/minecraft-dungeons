@@ -314,10 +314,10 @@ func (pm *PartyManager) EnsurePartyOnConnect(id *Identity, charID string, loadou
 		if p := pm.parties[pid]; p != nil {
 			for _, m := range p.PartyMembers {
 				if m.AccountID == id.AccountID && !m.IsGuest {
-					if charID != "" && m.CharacterData.CharacterID == "" {
+					if charID != "" {
 						m.CharacterData.CharacterID = charID
 					}
-					if len(loadout) > 0 && len(m.CharacterData.Loadout) == 0 {
+					if len(loadout) > 0 {
 						m.CharacterData.Loadout = append([]LoadoutEntry{}, loadout...)
 					}
 					m.Status = "CONNECTED"

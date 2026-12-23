@@ -889,6 +889,15 @@ func TestInventoryManagerDynamicSubobjectWithCustomDelta(t *testing.T) {
 	if !fb.Reliable || fb.HasPackageMapExports || fb.ChIndex != 7 || fb.ChSequence != 13 || fb.DataBits <= 0 {
 		t.Fatalf("unexpected dynamic subobject field bunch: %+v", fb)
 	}
+	ob := BuildActorOpenWithDynamicSubobjectDeltaBunch(7, 1, nil, NewActorParams{
+		ActorGUID:     8,
+		ArchetypeGUID: 21,
+		HasLocation:   true,
+		Location:      Vec3{X: -267120, Y: -12790, Z: 6392},
+	}, invRepData, invRepBits, 10, 27, invRepData, invRepBits, FieldInventoryReplicatedItems, InventoryMaxNetFieldIndex, delta, deltaBits)
+	if !ob.Control || !ob.Open || !ob.Reliable || ob.HasPackageMapExports || ob.ChIndex != 7 || ob.DataBits <= fb.DataBits {
+		t.Fatalf("unexpected actor open with dynamic subobject delta bunch: %+v", ob)
+	}
 	r := NewBitReader(delta, deltaBits)
 	supportsDelta, _ := r.ReadBit()
 	repKey, _ := r.ReadInt32()

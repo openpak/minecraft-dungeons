@@ -421,8 +421,29 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 		ChannelOpenTail: []byte{0, 0, 0, 0, 0}, // APlayerController::OnActorChannelOpen (0x30396d0): uint8 NetPlayerIndex=0 + uint32 (EngineNetVer 42 >= 41)
 	}, pcData, pcBits))
 
+	// Build & send 3b: Pre-export BP_AlexCharacter_C and UInventoryManagerComponent
+	// static NetGUIDs on the already-open PlayerState channel in a standalone
+	// non-partial bunch so Hero open bunch 4 can carry UInventoryManagerComponent
+	// + ReplicatedItems CustomDelta with HasPackageMapExports=false (SplitBunch
+	// safe per UChannel::ReceivedNextBunch 0x2b17270) BEFORE Hero::PostNetInit()
+	// triggers UInventoryManagerComponent::BeginPlay() (0x524b338).
+	preHeroExports := make([]ue5.NetGUIDExport, 0, len(heroExports)+len(heroInvExports))
+	preHeroExports = append(preHeroExports, heroExports...)
+	preHeroExports = append(preHeroExports, heroInvExports...)
+	if len(preHeroExports) > 0 {
+		s.sendBunch(peer, ue5.BuildNetGUIDExportBunch(psCh, allocSeq(psCh), preHeroExports))
+	}
+
 	// Build & send 4: BP_AlexCharacter_C (Hero, concrete subclass of BP_PlayerCharacter_C
-	// referenced by ADungeonsGameMode 0x549bd18 and DT_PlayerDefinition.json).
+	// referenced by ADungeonsGameMode 0x549bd18 and DT_PlayerDefinition.json)
+	// WITH UInventoryManagerComponent + starter ReplicatedItems CustomDelta in
+	// the SAME initial Open=1 bunch so HasActorBegunPlay() is still false during
+	// RegisterComponent() and ReplicatedItems populates Items[0..6] BEFORE
+	// UInventoryManagerComponent::BeginPlay (0x524b338 -> 0x52487d0 -> 0x525bca0)
+	// runs (preventing BeginPlay from inserting empty ReplicationID=-1 equipment
+	// slots ahead of ours in FindSlot 0x524a9e0 and allowing
+	// UEquipmentDisplayComponent 0x522f4b0 to attach 3D weapon/armor meshes on
+	// initial BeginPlay).
 	// Note: AActor::ReplicatedMovement is COND_SimulatedOrPhysics in UE 5.6
 	// and is omitted on the owning AutonomousProxy Hero (NewActorParams already
 	// places the Hero at spawnPos); sending it with a mismatched
@@ -438,7 +459,14 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	heroRep.WriteEnumBits(ue5.RepPlayerLoadedType, ue5.PlayerLoadedHot, 2)
 	heroData, heroBits := heroRep.Finish()
 	heroTail, heroTailBits := ue5.BuildDungeonsCharacterChannelOpenTail(tagPlayerDefinition)
-	s.sendBunch(peer, ue5.BuildActorOpenBunch(heroCh, heroSeq, heroExports, ue5.NewActorParams{
+
+	invRep := ue5.NewRepWriter()
+	invRep.WriteBool(ue5.RepComponentIsActive, true)
+	invRep.WriteBool(ue5.RepComponentReplicates, true)
+	invRepData, invRepBits := invRep.Finish()
+	invDelta, invDeltaBits := ue5.BuildInventoryReplicatedItemsDeltaPayload(1, defaultHeroEquipment(playerID, slot))
+
+	s.sendBunch(peer, ue5.BuildActorOpenWithDynamicSubobjectDeltaBunch(heroCh, heroSeq, nil, ue5.NewActorParams{
 		ActorGUID:           heroGUID,
 		ArchetypeGUID:       guidCDOHeroBP,
 		LevelGUID:           0,
@@ -446,7 +474,7 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 		Location:            pos,
 		ChannelOpenTail:     heroTail,
 		ChannelOpenTailBits: heroTailBits,
-	}, heroData, heroBits))
+	}, heroData, heroBits, heroInvGUID, guidClassInventoryManager, invRepData, invRepBits, ue5.FieldInventoryReplicatedItems, ue5.InventoryMaxNetFieldIndex, invDelta, invDeltaBits))
 
 	// Build & send 5: Possess Hero on BP_GameplayPlayerController_C
 	possessRep := ue5.NewRepWriter()
@@ -486,25 +514,6 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	}
 	abDelta, abDeltaBits := ue5.BuildActivatableAbilitiesDeltaPayload(1, defaultHeroAbilities(heroGUID))
 	s.sendBunch(peer, ue5.BuildSubobjectFieldBunch(heroCh, allocSeq(heroCh), nil, heroASCGUID, ue5.FieldASCActivatableAbilities, ue5.ASCMaxNetFieldIndex, abDelta, abDeltaBits))
-
-	// Build & send 9: Export UInventoryManagerComponent class NetGUID in a
-	// standalone non-partial export bunch, then spawn UInventoryManagerComponent
-	// WITH its initial ReplicatedItems CustomDelta block in the SAME bunch
-	// (HasPackageMapExports=false so SplitBunch reassembles cleanly). Replicating
-	// starter slots BEFORE RegisterComponent/BeginPlay (0x524b338 -> 0x52487d0 ->
-	// 0x525bca0) prevents BeginPlay from pre-inserting empty ReplicationID=-1
-	// equipment slots ahead of ours in FindSlot (0x524a9e0) and allows
-	// UEquipmentDisplayComponent (0x522f4b0) to attach 3D weapon/armor meshes on
-	// initial BeginPlay.
-	if len(heroInvExports) > 0 {
-		s.sendBunch(peer, ue5.BuildNetGUIDExportBunch(heroCh, allocSeq(heroCh), heroInvExports))
-	}
-	invRep := ue5.NewRepWriter()
-	invRep.WriteBool(ue5.RepComponentIsActive, true)
-	invRep.WriteBool(ue5.RepComponentReplicates, true)
-	invRepData, invRepBits := invRep.Finish()
-	invDelta, invDeltaBits := ue5.BuildInventoryReplicatedItemsDeltaPayload(1, defaultHeroEquipment(playerID, slot))
-	s.sendBunch(peer, ue5.BuildDynamicSubobjectWithCustomDeltaBunch(heroCh, allocSeq(heroCh), nil, heroInvGUID, guidClassInventoryManager, invRepData, invRepBits, ue5.FieldInventoryReplicatedItems, ue5.InventoryMaxNetFieldIndex, invDelta, invDeltaBits))
 
 	// Fallback timer: normally ServerAcknowledgePossession triggers dismissal
 	// immediately once the client finishes streaming Overworld sublevels (up to

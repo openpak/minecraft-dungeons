@@ -167,18 +167,20 @@ func TestCleanRoomEndToEndLoginAndJoin(t *testing.T) {
 	sendCtrl(cAlice, cSeq, sSeq, 4, false, jBytes, jBits)
 
 	// After NMT_Join, server spawns GameState (ch4), PlayerState (ch5),
-	// PlayerController (ch6), Hero (ch7), and PC Pawn possession update (ch6).
-	wantCh := []struct {
+	// PlayerController (ch6), pre-exports Hero/Inventory NetGUIDs on ch5
+	// (non-partial), spawns Hero + UInventoryManagerComponent + starter
+	// ReplicatedItems on ch7 (HasPackageMapExports=false, may span partial
+	// bunches), and sends PC Pawn possession update (ch6).
+	wantPrefix := []struct {
 		ch   uint32
 		open bool
 	}{
 		{4, true},
 		{5, true},
 		{6, true},
-		{7, true},
-		{6, false},
+		{5, false}, // pre-Hero NetGUID export bunch
 	}
-	for i, w := range wantCh {
+	for i, w := range wantPrefix {
 		raw := readUDP(t, cAlice)
 		if len(raw) > 600 {
 			t.Fatalf("actor packet %d too large (%d bytes)", i, len(raw))
@@ -192,6 +194,39 @@ func TestCleanRoomEndToEndLoginAndJoin(t *testing.T) {
 		if b.ChIndex != w.ch || b.Open != w.open || b.ChName != "Actor" {
 			t.Fatalf("actor packet %d: got ch=%d open=%v name=%q want ch=%d open=%v",
 				i, b.ChIndex, b.Open, b.ChName, w.ch, w.open)
+		}
+	}
+	// Read Hero open bunch (ch7, Open=true on first packet, HasPackageMapExports=false,
+	// reassembled cleanly if split across partial packets).
+	for partIdx := 0; ; partIdx++ {
+		raw := readUDP(t, cAlice)
+		if len(raw) > 600 {
+			t.Fatalf("hero packet %d too large (%d bytes)", partIdx, len(raw))
+		}
+		hdr, bunches, err = ue5.ParseGamePacket(raw)
+		if err != nil || len(bunches) != 1 {
+			t.Fatalf("hero packet %d parse: bunches=%d err=%v", partIdx, len(bunches), err)
+		}
+		sSeq = hdr.Seq
+		b := bunches[0]
+		if b.ChIndex != 7 || b.HasPackageMapExports || b.Open != (partIdx == 0) {
+			t.Fatalf("hero packet %d: got ch=%d open=%v exports=%v", partIdx, b.ChIndex, b.Open, b.HasPackageMapExports)
+		}
+		if !b.Partial || b.PartialFinal {
+			break
+		}
+	}
+	// Next packet is PC Pawn possession update on ch6.
+	{
+		raw := readUDP(t, cAlice)
+		hdr, bunches, err = ue5.ParseGamePacket(raw)
+		if err != nil || len(bunches) != 1 {
+			t.Fatalf("possess packet parse: bunches=%d err=%v", len(bunches), err)
+		}
+		sSeq = hdr.Seq
+		b := bunches[0]
+		if b.ChIndex != 6 || b.Open || b.ChName != "Actor" {
+			t.Fatalf("possess packet: got ch=%d open=%v name=%q want ch=6 open=false", b.ChIndex, b.Open, b.ChName)
 		}
 	}
 

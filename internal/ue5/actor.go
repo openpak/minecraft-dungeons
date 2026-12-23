@@ -1636,6 +1636,46 @@ func BuildActorOpenBunch(chIndex, chSeq uint32, exports []NetGUIDExport, actor N
 	}
 }
 
+// BuildActorOpenWithDynamicSubobjectDeltaBunch assembles an ActorChannel
+// initial open bunch (Open=1) that spawns the actor and immediately creates a
+// dynamic subobject with its RepLayout block AND a CustomDelta property block
+// in the same initial ProcessBunch — BEFORE the newly spawned actor calls
+// PostNetInit()/DispatchBeginPlay(). Because HasActorBegunPlay() is still false
+// when ReadContentBlockHeader calls OnSubobjectCreatedFromReplication ->
+// RegisterComponent(), the subobject's BeginPlay() is deferred until AFTER the
+// CustomDelta block has populated its replicated array (preventing
+// UInventoryManagerComponent::BeginPlay 0x524b338 -> 0x52487d0 -> 0x525bca0
+// from pre-inserting empty ReplicationID=-1 equipment slots ahead of ours).
+func BuildActorOpenWithDynamicSubobjectDeltaBunch(chIndex, chSeq uint32, exports []NetGUIDExport, actor NewActorParams, repData []byte, repBits int, dynGUID, classGUID uint64, subRepData []byte, subRepBits int, fieldNetIndex, maxFieldNetIndex uint32, deltaPayload []byte, deltaBits int) *Bunch {
+	blk := NewBitWriter(64 + deltaBits)
+	blk.WriteInt(fieldNetIndex, maxFieldNetIndex)
+	blk.WriteIntPacked(uint32(deltaBits))
+	writePayloadBits(blk, deltaPayload, deltaBits)
+
+	w := NewBitWriter(512 + repBits + subRepBits + blk.NumBits())
+	hasExports := len(exports) > 0
+	if hasExports {
+		WriteNetGUIDExports(w, exports)
+	}
+	WriteNewActorHeader(w, actor)
+	if repBits > 0 {
+		WriteActorContentBlock(w, true, repData, repBits)
+	}
+	WriteDynamicSubobjectContentBlock(w, true, dynGUID, classGUID, true, 0, subRepData, subRepBits)
+	WriteDynamicSubobjectContentBlock(w, false, dynGUID, classGUID, true, 0, blk.Bytes(), blk.NumBits())
+	return &Bunch{
+		Control:              true,
+		Open:                 true,
+		Reliable:             true,
+		ChIndex:              chIndex,
+		HasPackageMapExports: hasExports,
+		ChSequence:           chSeq,
+		ChName:               "Actor",
+		Data:                 w.Bytes(),
+		DataBits:             w.NumBits(),
+	}
+}
+
 // BuildActorUpdateBunch assembles a reliable ActorChannel property update bunch.
 func BuildActorUpdateBunch(chIndex, chSeq uint32, exports []NetGUIDExport, repData []byte, repBits int) *Bunch {
 	w := NewBitWriter(256)
