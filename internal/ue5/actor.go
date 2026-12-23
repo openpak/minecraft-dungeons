@@ -59,16 +59,17 @@ const (
 	// and expands into 8 handles 20..27; verified from main.elf 0x8b1fd50..0x8b1fe90).
 	RepCharacterReplicatedMovementMode uint32 = 34
 
-	// ABaseCharacter (inherits ACharacter 1..52; RepRootMotion expands into 14 handles
-	// 37..50, followed by bIsCrouched=51 and bProxyIsJumpForceApplied=52).
-	RepBaseCharacterLookAtActor uint32 = 53
-	RepBaseCharacterWorldState  uint32 = 54 // ECharacterWorldState (2 bits: 0=InWorld)
+	// ABaseCharacter (inherits ACharacter 1..48; RepRootMotion expands into 12 handles
+	// 37..48 because FRotator has custom NetSerialize=1; bIsCrouched=32 and
+	// bProxyIsJumpForceApplied=33 precede ReplicatedMovementMode=34).
+	RepBaseCharacterLookAtActor uint32 = 49
+	RepBaseCharacterWorldState  uint32 = 50 // ECharacterWorldState (2 bits: 0=InWorld)
 
-	// APlayerCharacter (inherits ABaseCharacter 1..54; verified from 0x94dbe48).
-	RepPlayerStateUI            uint32 = 55
-	RepPlayerLoadedType         uint32 = 56 // APlayerCharacterInternal_ELoadedType (2 bits: 0=NotLoaded, 1=LoadedIntroReady, 2=LoadedHot)
-	RepPlayerKnownSafePositions uint32 = 57
-	RepPlayerCarriedActor       uint32 = 58
+	// APlayerCharacter (inherits ABaseCharacter 1..50; verified from 0x94dbe48).
+	RepPlayerStateUI            uint32 = 51
+	RepPlayerLoadedType         uint32 = 52 // APlayerCharacterInternal_ELoadedType (2 bits: 0=NotLoaded, 1=LoadedIntroReady, 2=LoadedHot)
+	RepPlayerKnownSafePositions uint32 = 53
+	RepPlayerCarriedActor       uint32 = 54
 
 	// APlayerCharacterInternal_ELoadedType values (0x94d9fe0, max=2 -> 2 bits via 0x42ae48).
 	PlayerLoadedNotLoaded   uint8 = 0
@@ -102,11 +103,12 @@ const (
 	RepASCReplicatedPredictionKeys uint32 = 17
 
 	// USWAbilitySystemComponent (inherits UAbilitySystemComponent 1..17; verified 0x90e5740:
-	// SWAbilitySpecs expands into .Items=22 and .Owner=23).
-	RepASCSWReplicatedTags    uint32 = 21
-	RepASCSWAbilitySpecsItems uint32 = 22
-	RepASCSWAbilitySpecsOwner uint32 = 23
-	RepASCHasSpawned          uint32 = 25
+	// GameplayCue* arrays=18..20, HasSpawned@0x12c1 (0x468e31c)=21, SWReplicatedTags=22,
+	// SWAbilitySpecs expands into .Items=23 and .Owner=24, LooseKeyValuesReplicated=25).
+	RepASCHasSpawned          uint32 = 21
+	RepASCSWReplicatedTags    uint32 = 22
+	RepASCSWAbilitySpecsItems uint32 = 23
+	RepASCSWAbilitySpecsOwner uint32 = 24
 
 	// USWAbilitySystemComponent FClassNetCache indices (verified from 0x8e39b80 + 0x8e39cc0 +
 	// 0x90e5560 + 0x90e55e0: 2+1+14+34+7+2 = 60 total NetFields).
