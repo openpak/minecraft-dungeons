@@ -1,6 +1,7 @@
 package ue5
 
 import (
+	"encoding/hex"
 	"math"
 	"testing"
 )
@@ -246,5 +247,123 @@ func TestActorOpenBunchAndSplitRoundTrip(t *testing.T) {
 	}
 	if merged == nil || merged.DataBits != b.DataBits {
 		t.Fatalf("reassembled bunch mismatch: merged=%+v want bits=%d", merged, b.DataBits)
+	}
+}
+
+func TestParseRealSwitchV1220PlayerControllerRPCs(t *testing.T) {
+	// Real Switch v1.2.2.0 ch=6 blk0: ServerSetNetConnectionSpeed(100000), 48 bits.
+	b0, _ := hex.DecodeString("6ba1a0860100")
+	rpc0, err := ParseActorRPC(ActorContentBlock{
+		HasRepLayout: false,
+		IsActor:      true,
+		Payload:      b0,
+		PayloadBits:  48,
+	}, PCMaxNetFieldIndex)
+	if err != nil {
+		t.Fatalf("ParseActorRPC blk0: %v", err)
+	}
+	if rpc0.FieldNetIndex != RPCServerSetNetConnectionSpeed || rpc0.ParamBits != 33 {
+		t.Fatalf("blk0 mismatch: idx=%d paramBits=%d", rpc0.FieldNetIndex, rpc0.ParamBits)
+	}
+	r0 := NewBitReader(rpc0.ParamPayload, rpc0.ParamBits)
+	has, _ := r0.ReadBit()
+	speed, _ := r0.ReadInt32()
+	if has != 1 || speed != 100000 || r0.BitsLeft() != 0 {
+		t.Fatalf("ServerSetNetConnectionSpeed param mismatch: has=%d speed=%d left=%d", has, speed, r0.BitsLeft())
+	}
+
+	// Real Switch v1.2.2.0 ch=6 blk1: ServerShortTimeout(), 15 bits.
+	b1, _ := hex.DecodeString("5200")
+	rpc1, err := ParseActorRPC(ActorContentBlock{
+		HasRepLayout: false,
+		IsActor:      true,
+		Payload:      b1,
+		PayloadBits:  15,
+	}, PCMaxNetFieldIndex)
+	if err != nil {
+		t.Fatalf("ParseActorRPC blk1: %v", err)
+	}
+	if rpc1.FieldNetIndex != RPCServerShortTimeout || rpc1.ParamBits != 0 {
+		t.Fatalf("blk1 mismatch: idx=%d paramBits=%d", rpc1.FieldNetIndex, rpc1.ParamBits)
+	}
+}
+
+func TestBuildClientRestartBunchRoundTrip(t *testing.T) {
+	b := BuildClientRestartBunch(6, 540, 8)
+	if !b.Reliable || b.ChIndex != 6 || b.ChSequence != 540 || b.ChName != "Actor" {
+		t.Fatalf("unexpected ClientRestart bunch header: %+v", b)
+	}
+	blocks, err := ParseActorContentBlocks(b.Data, b.DataBits, false)
+	if err != nil || len(blocks) != 1 {
+		t.Fatalf("ParseActorContentBlocks: len=%d err=%v", len(blocks), err)
+	}
+	if blocks[0].HasRepLayout || !blocks[0].IsActor {
+		t.Fatalf("unexpected content block flags: %+v", blocks[0])
+	}
+	rpc, err := ParseActorRPC(blocks[0], PCMaxNetFieldIndex)
+	if err != nil {
+		t.Fatalf("ParseActorRPC: %v", err)
+	}
+	if rpc.FieldNetIndex != RPCClientRestart {
+		t.Fatalf("FieldNetIndex: got %d want %d", rpc.FieldNetIndex, RPCClientRestart)
+	}
+	r := NewBitReader(rpc.ParamPayload, rpc.ParamBits)
+	has, _ := r.ReadBit()
+	pawnGUID, _ := r.ReadIntPacked64()
+	if has != 1 || pawnGUID != 8 || r.BitsLeft() != 0 {
+		t.Fatalf("ClientRestart param mismatch: has=%d pawnGUID=%d left=%d", has, pawnGUID, r.BitsLeft())
+	}
+}
+
+func TestSubobjectMinimalReplicationTagCountMapLayout(t *testing.T) {
+	rw := NewRepWriter()
+	rw.WriteMinimalReplicationTagCountMap(RepASCReplicatedLooseTags, []string{"SW_State_TransitionScreenRequested"})
+	repData, repBits := rw.Finish()
+
+	b := BuildSubobjectUpdateBunch(7, 541, []NetGUIDExport{{
+		GUID:      101,
+		OuterGUID: 8,
+		Path:      "AbilitySystem",
+	}}, 101, repData, repBits)
+
+	if !b.Reliable || !b.HasPackageMapExports || b.ChIndex != 7 {
+		t.Fatalf("unexpected subobject bunch header: %+v", b)
+	}
+	r := NewBitReader(b.Data, b.DataBits)
+	// Skip NetGUID export (1 entry: 101 -> Outer 8 -> "AbilitySystem").
+	bRepExp, _ := r.ReadBit()
+	numExp, _ := r.ReadInt32()
+	g, _ := r.ReadIntPacked64()
+	f, _ := r.ReadUint8()
+	o, _ := r.ReadIntPacked64()
+	of, _ := r.ReadUint8()
+	p, _ := r.ReadFString()
+	if bRepExp != 0 || numExp != 1 || g != 101 || f != ExportFlagHasPath || o != 8 || of != 0 || p != "AbilitySystem" {
+		t.Fatalf("subobject export mismatch: g=%d f=%#x o=%d of=%#x p=%q", g, f, o, of, p)
+	}
+	// Content block header (0x2b23f8c): bHasRepLayout=1, bIsActor=0, SubObjectGUID=101, bStablyNamed=1, PayloadBits.
+	hasRep, _ := r.ReadBit()
+	isActor, _ := r.ReadBit()
+	subGUID, _ := r.ReadIntPacked64()
+	stablyNamed, _ := r.ReadBit()
+	payBits, _ := r.ReadIntPacked()
+	if hasRep != 1 || isActor != 0 || subGUID != 101 || stablyNamed != 1 || int(payBits) != repBits {
+		t.Fatalf("subobject content block mismatch: hasRep=%d isActor=%d subGUID=%d stably=%d bits=%d want %d",
+			hasRep, isActor, subGUID, stablyNamed, payBits, repBits)
+	}
+	// Inner RepLayout payload: bDoChecksum=0, handle=15, 10-bit count=1, bFast=0, bDyn=0, bHardcoded=0, FString, int32(0), handle=0.
+	chk, _ := r.ReadBit()
+	h, _ := r.ReadIntPacked()
+	cnt, _ := r.ReadBits(MinimalReplicationTagCountBits)
+	fast, _ := r.ReadBit()
+	dyn, _ := r.ReadBit()
+	hard, _ := r.ReadBit()
+	tag, _ := r.ReadFString()
+	num, _ := r.ReadInt32()
+	term, _ := r.ReadIntPacked()
+	if chk != 0 || h != RepASCReplicatedLooseTags || cnt != 1 || fast != 0 || dyn != 0 || hard != 0 ||
+		tag != "SW_State_TransitionScreenRequested" || num != 0 || term != 0 || r.BitsLeft() != 0 {
+		t.Fatalf("tag count map mismatch: chk=%d h=%d cnt=%d fast=%d dyn=%d hard=%d tag=%q num=%d term=%d left=%d",
+			chk, h, cnt, fast, dyn, hard, tag, num, term, r.BitsLeft())
 	}
 }

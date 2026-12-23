@@ -30,6 +30,11 @@ const (
 
 	// Periodic GameState world-time update interval (also serves as keepalive).
 	worldTickInterval = 2 * time.Second
+
+	// Native GameplayTag monitored by UTransitionScreenComponent (0x551e930..0x551ec3c):
+	// transitioning 1 -> 0 on the locally-controlled Hero's USWAbilitySystemComponent
+	// invokes WorldTransitionEnd -> SWUIViewport::RemoveLoadingScreen (0x47e5490).
+	tagTransitionScreenRequested = "SW_State_TransitionScreenRequested"
 )
 
 var staticNetGUIDDefs = map[uint64]ue5.NetGUIDExport{
@@ -158,6 +163,9 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	peer.playerStateGUID = uint64(4 + slot*6)
 	peer.controllerGUID = uint64(6 + slot*6)
 	peer.heroGUID = uint64(8 + slot*6)
+	// Odd static NetGUID for BP_PlayerCharacter_C's stably-named default subobject
+	// "AbilitySystem" (USWAbilitySystemComponent, created in ADungeonsBaseCharacter 0x542a3a0).
+	peer.heroASCGUID = uint64(101 + slot*2)
 	peer.spawnPos = ue5.Vec3{X: float64(slot) * 150, Y: 0, Z: 200}
 	if peer.displayName == "" {
 		peer.displayName = s.resolveDisplayName(peer.primaryUserID, peer.partyUserID)
@@ -197,10 +205,15 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 
 	// 5. Follow-up update on PC setting Pawn = heroGUID to trigger OnRep_Pawn.
 	pcPossessSeq := peer.nextChSeqLocked(pcCh)
+	// 6. ClientRestart(heroGUID) RPC on PC to exit NAME_Spectating and bind Hero camera/input.
+	pcRestartSeq := peer.nextChSeqLocked(pcCh)
+	// 7. Export stably-named subobject "AbilitySystem" on Hero and initialize Owner/Avatar.
+	heroASCSeq := peer.nextChSeqLocked(heroCh)
 
 	psGUID := peer.playerStateGUID
 	pcGUID := peer.controllerGUID
 	heroGUID := peer.heroGUID
+	heroASCGUID := peer.heroASCGUID
 	playerID := peer.playerID
 	uid := peer.primaryUserID
 	name := peer.displayName
@@ -274,9 +287,35 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	possessData, possessBits := possessRep.Finish()
 	s.sendBunch(peer, ue5.BuildActorUpdateBunch(pcCh, pcPossessSeq, nil, possessData, possessBits))
 
+	// Build & send 6: APlayerController::ClientRestart(heroGUID) RPC
+	s.sendBunch(peer, ue5.BuildClientRestartBunch(pcCh, pcRestartSeq, heroGUID))
+
+	// Build & send 7: Bind BP_PlayerCharacter_C.AbilitySystem subobject OwnerActor & AvatarActor
+	ascExports := []ue5.NetGUIDExport{{
+		GUID:      heroASCGUID,
+		OuterGUID: heroGUID,
+		Path:      "AbilitySystem",
+	}}
+	ascInit := ue5.NewRepWriter()
+	ascInit.WriteObjectGUID(ue5.RepASCOwnerActor, heroGUID)
+	ascInit.WriteObjectGUID(ue5.RepASCAvatarActor, heroGUID)
+	ascData, ascBits := ascInit.Finish()
+	s.sendBunch(peer, ue5.BuildSubobjectUpdateBunch(heroCh, heroASCSeq, ascExports, heroASCGUID, ascData, ascBits))
+
+	// Fallback timer: if ServerAcknowledgePossession hasn't arrived within 1.2s,
+	// still run the SW_State_TransitionScreenRequested 1 -> 0 dismissal handshake.
+	time.AfterFunc(1200*time.Millisecond, func() {
+		select {
+		case <-s.stopCh:
+			return
+		default:
+			s.triggerTransitionDismiss(peer)
+		}
+	})
+
 	s.broker.log.Info("spicewood overworld actors spawned",
 		"party", s.partyID, "user", uid, "name", name, "playerId", playerID,
-		"gsCh", gsCh, "psCh", psCh, "pcCh", pcCh, "heroCh", heroCh)
+		"gsCh", gsCh, "psCh", psCh, "pcCh", pcCh, "heroCh", heroCh, "ascGUID", heroASCGUID)
 
 	// Cross-replicate simulated proxies between existing party members and this peer.
 	for _, other := range others {
@@ -382,11 +421,69 @@ func (s *session) runWorldTicker() {
 	}
 }
 
+// triggerTransitionDismiss toggles SW_State_TransitionScreenRequested (1 -> 0)
+// on peer's locally-controlled Hero USWAbilitySystemComponent so
+// UTransitionScreenComponent (0x551ec3c) calls WorldTransitionEnd ->
+// SWUIViewport::RemoveLoadingScreen (0x47e5490). Safe to call multiple times.
+func (s *session) triggerTransitionDismiss(peer *cleanPeer) {
+	s.mu.Lock()
+	if !peer.worldSpawned || peer.transitionDismissed {
+		s.mu.Unlock()
+		return
+	}
+	peer.transitionDismissed = true
+	heroCh, ok := peer.actorChByGUID[peer.heroGUID]
+	if !ok {
+		s.mu.Unlock()
+		return
+	}
+	ascGUID := peer.heroASCGUID
+	addSeq := peer.nextChSeqLocked(heroCh)
+	uid := peer.primaryUserID
+	s.mu.Unlock()
+
+	// Step 1: Add SW_State_TransitionScreenRequested (count=1) so
+	// UTransitionScreenComponent sets field_d0 = 1.
+	addRep := ue5.NewRepWriter()
+	addRep.WriteMinimalReplicationTagCountMap(ue5.RepASCReplicatedLooseTags, []string{tagTransitionScreenRequested})
+	addData, addBits := addRep.Finish()
+	s.sendBunch(peer, ue5.BuildSubobjectUpdateBunch(heroCh, addSeq, nil, ascGUID, addData, addBits))
+
+	s.broker.log.Info("spicewood transition screen tag added (1 -> 0 pending)",
+		"party", s.partyID, "user", uid, "heroCh", heroCh, "ascGUID", ascGUID)
+
+	// Step 2: 300ms later, clear ReplicatedLooseTags (count=0) to trigger WorldTransitionEnd.
+	time.AfterFunc(300*time.Millisecond, func() {
+		select {
+		case <-s.stopCh:
+			return
+		default:
+		}
+		s.mu.Lock()
+		ch, ok := peer.actorChByGUID[peer.heroGUID]
+		if !ok {
+			s.mu.Unlock()
+			return
+		}
+		clearSeq := peer.nextChSeqLocked(ch)
+		s.mu.Unlock()
+
+		clearRep := ue5.NewRepWriter()
+		clearRep.WriteMinimalReplicationTagCountMap(ue5.RepASCReplicatedLooseTags, nil)
+		clearData, clearBits := clearRep.Finish()
+		s.sendBunch(peer, ue5.BuildSubobjectUpdateBunch(ch, clearSeq, nil, ascGUID, clearData, clearBits))
+
+		s.broker.log.Info("spicewood transition screen tag cleared (WorldTransitionEnd)",
+			"party", s.partyID, "user", uid, "heroCh", ch, "ascGUID", ascGUID)
+	})
+}
+
 // handleActorBunch processes incoming client->server ActorChannel bunches
 // (e.g. ServerNotifyLoadedWorld, ServerAcknowledgePossession, ServerMovePacked).
 func (s *session) handleActorBunch(peer *cleanPeer, b *ue5.Bunch) {
 	s.mu.Lock()
 	actorGUID := peer.actorGUIDByCh[b.ChIndex]
+	pcGUID := peer.controllerGUID
 	uid := peer.primaryUserID
 	s.mu.Unlock()
 
@@ -399,20 +496,85 @@ func (s *session) handleActorBunch(peer *cleanPeer, b *ue5.Bunch) {
 			"open", b.Open, "close", b.Close, "exports", b.HasPackageMapExports,
 			"bits", b.DataBits, "blocks", len(blocks), "parseErr", err,
 			"hex", hexPreview(b.Data))
-		for i, blk := range blocks {
-			s.broker.log.Info("ue5 actor content block c2s",
-				"party", s.partyID, "ch", b.ChIndex, "actorGUID", actorGUID,
-				"idx", i, "hasRep", blk.HasRepLayout, "isActor", blk.IsActor,
-				"subGUID", blk.SubobjectGUID, "bits", blk.PayloadBits,
-				"hex", hexPreview(blk.Payload), "ascii", asciiPreview(blk.Payload, 180))
-		}
 	} else {
 		s.broker.log.Debug("ue5 actor bunch c2s",
 			"party", s.partyID, "user", uid,
 			"ch", b.ChIndex, "actorGUID", actorGUID,
 			"chSeq", b.ChSequence, "bits", b.DataBits, "blocks", len(blocks))
 	}
+
+	for i, blk := range blocks {
+		if actorGUID == pcGUID && !blk.HasRepLayout && blk.IsActor {
+			if rpc, rpcErr := ue5.ParseActorRPC(blk, ue5.PCMaxNetFieldIndex); rpcErr == nil {
+				s.handlePlayerControllerRPC(peer, rpc)
+				continue
+			}
+		}
+		if s.broker.cfg.Observer != nil {
+			s.broker.log.Info("ue5 actor content block c2s",
+				"party", s.partyID, "ch", b.ChIndex, "actorGUID", actorGUID,
+				"idx", i, "hasRep", blk.HasRepLayout, "isActor", blk.IsActor,
+				"subGUID", blk.SubobjectGUID, "bits", blk.PayloadBits,
+				"hex", hexPreview(blk.Payload), "ascii", asciiPreview(blk.Payload, 180))
+		}
+	}
 	s.sendAck(peer)
+}
+
+func (s *session) handlePlayerControllerRPC(peer *cleanPeer, rpc ue5.ActorRPC) {
+	switch rpc.FieldNetIndex {
+	case ue5.RPCServerAcknowledgePossession:
+		var ackGUID uint64
+		r := ue5.NewBitReader(rpc.ParamPayload, rpc.ParamBits)
+		if has, err := r.ReadBit(); err == nil && has == 1 {
+			ackGUID, _ = r.ReadIntPacked64()
+		}
+		s.mu.Lock()
+		peer.possessedAcked = true
+		uid := peer.primaryUserID
+		s.mu.Unlock()
+		s.broker.log.Info("spicewood player acknowledged hero possession",
+			"party", s.partyID, "user", uid, "pawnGUID", ackGUID)
+		s.triggerTransitionDismiss(peer)
+
+	case ue5.RPCServerSetNetConnectionSpeed:
+		var speed int32
+		r := ue5.NewBitReader(rpc.ParamPayload, rpc.ParamBits)
+		if has, err := r.ReadBit(); err == nil && has == 1 {
+			speed, _ = r.ReadInt32()
+		}
+		if speed > 0 {
+			s.mu.Lock()
+			peer.netSpeed = speed
+			s.mu.Unlock()
+		}
+		s.broker.log.Debug("ue5 pc rpc ServerSetNetConnectionSpeed",
+			"party", s.partyID, "speed", speed)
+
+	case ue5.RPCServerShortTimeout:
+		s.broker.log.Debug("ue5 pc rpc ServerShortTimeout", "party", s.partyID)
+
+	case ue5.RPCServerNotifyLoadedWorld:
+		s.broker.log.Info("ue5 pc rpc ServerNotifyLoadedWorld",
+			"party", s.partyID, "paramBits", rpc.ParamBits, "hex", hexPreview(rpc.ParamPayload))
+
+	case ue5.RPCServerSetSpectatorLocation:
+		s.broker.log.Debug("ue5 pc rpc ServerSetSpectatorLocation", "party", s.partyID, "paramBits", rpc.ParamBits)
+
+	case ue5.RPCServerUpdateCamera:
+		s.broker.log.Debug("ue5 pc rpc ServerUpdateCamera", "party", s.partyID, "paramBits", rpc.ParamBits)
+
+	case ue5.RPCServerUpdateMultipleLevelsVis:
+		s.broker.log.Info("ue5 pc rpc ServerUpdateMultipleLevelsVisibility",
+			"party", s.partyID, "paramBits", rpc.ParamBits)
+
+	default:
+		if s.broker.cfg.Observer != nil {
+			s.broker.log.Info("ue5 pc rpc c2s",
+				"party", s.partyID, "fieldIdx", rpc.FieldNetIndex,
+				"paramBits", rpc.ParamBits, "hex", hexPreview(rpc.ParamPayload))
+		}
+	}
 }
 
 func asciiPreview(b []byte, max int) string {

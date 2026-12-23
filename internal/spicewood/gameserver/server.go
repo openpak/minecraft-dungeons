@@ -434,8 +434,11 @@ type cleanPeer struct {
 	playerStateGUID     uint64
 	controllerGUID      uint64
 	heroGUID            uint64
+	heroASCGUID         uint64
 	spawnPos            ue5.Vec3
 	worldSpawned        bool
+	possessedAcked      bool
+	transitionDismissed bool
 	lastSeen            time.Time
 }
 

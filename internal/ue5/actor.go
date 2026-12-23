@@ -54,6 +54,37 @@ const (
 	RepPawnRemoteViewPitch   uint32 = 17
 	RepPawnPlayerState       uint32 = 18
 	RepPawnController        uint32 = 19
+
+	// UActorComponent (handles 1..2; bReplicates=1, bIsActive=2 verified at 0x8b27850..0x8b27860).
+	RepComponentReplicates uint32 = 1
+	RepComponentIsActive   uint32 = 2
+
+	// UAbilitySystemComponent / USWAbilitySystemComponent (inherits UActorComponent 1..2;
+	// all 14 CPF_Net props in 0x8e39b80..0x8e39c88 occupy 1 handle each because all struct
+	// fields implement NetSerialize / NetDeltaSerialize).
+	RepASCOwnerActor               uint32 = 5
+	RepASCAvatarActor              uint32 = 6
+	RepASCMinimalReplicationTags   uint32 = 13
+	RepASCReplicatedLooseTags      uint32 = 15
+	RepASCReplicatedPredictionKeys uint32 = 16
+
+	// MinimalReplicationTagCountBits from DefaultGame.ini:99 (Switch v1.2.2.0).
+	MinimalReplicationTagCountBits = 10
+
+	// BP_GameplayPlayerController_C FClassNetCache RPC field indices (verified against
+	// live Switch v1.2.2.0 ActorChannel captures: ServerSetSpectatorLocation=80,
+	// ServerShortTimeout=82, ServerSetNetConnectionSpeed=107; MaxNetFieldIndex in [109,128] -> 7 bits).
+	PCMaxNetFieldIndex uint32 = 128
+
+	RPCClientRestart                       uint32 = 41 // APlayerController::ClientRestart(APawn* NewPawn)
+	RPCClientSetViewTarget                 uint32 = 52 // APlayerController::ClientSetViewTarget
+	RPCServerAcknowledgePossession         uint32 = 68 // APlayerController::ServerAcknowledgePossession(APawn* P)
+	RPCServerNotifyLoadedWorld             uint32 = 76 // APlayerController::ServerNotifyLoadedWorld
+	RPCServerSetSpectatorLocation          uint32 = 80 // APlayerController::ServerSetSpectatorLocation
+	RPCServerShortTimeout                  uint32 = 82 // APlayerController::ServerShortTimeout
+	RPCServerUpdateCamera                  uint32 = 86 // APlayerController::ServerUpdateCamera
+	RPCServerUpdateMultipleLevelsVis       uint32 = 88 // APlayerController::ServerUpdateMultipleLevelsVisibility
+	RPCServerSetNetConnectionSpeed         uint32 = 107 // AGameplayPlayerController::ServerSetNetConnectionSpeed(int32)
 )
 
 // NetGUIDExportFlags matches UE 5.6 FNetGUIDCache::InternalLoadObject (0x2eb1d3c).
@@ -207,6 +238,31 @@ func WriteActorContentBlock(w *BitWriter, hasRepLayout bool, payload []byte, pay
 	}
 	w.WriteBit(1) // bIsActor = 1
 	w.WriteIntPacked(uint32(payloadBits))
+	writePayloadBits(w, payload, payloadBits)
+}
+
+// WriteSubobjectContentBlock writes one server->client UActorChannel content
+// block header and payload for a stably-named default subobject (verified
+// against UActorChannel::WriteContentBlockHeader at 0x2b23f8c: SubObjectGUID
+// precedes bStablyNamed=1).
+func WriteSubobjectContentBlock(w *BitWriter, hasRepLayout bool, subobjectGUID uint64, stablyNamed bool, payload []byte, payloadBits int) {
+	if hasRepLayout {
+		w.WriteBit(1)
+	} else {
+		w.WriteBit(0)
+	}
+	w.WriteBit(0) // bIsActor = 0
+	w.WriteIntPacked64(subobjectGUID)
+	if stablyNamed {
+		w.WriteBit(1) // bStablyNamed = 1
+	} else {
+		w.WriteBit(0)
+	}
+	w.WriteIntPacked(uint32(payloadBits))
+	writePayloadBits(w, payload, payloadBits)
+}
+
+func writePayloadBits(w *BitWriter, payload []byte, payloadBits int) {
 	fullBytes := payloadBits / 8
 	remBits := payloadBits % 8
 	if fullBytes > 0 {
@@ -294,23 +350,13 @@ func ParseActorContentBlocks(data []byte, dataBits int, hasPackageMapExports boo
 			IsActor:      isActor != 0,
 		}
 		if !blk.IsActor {
-			stablyNamed, err := r.ReadBit()
-			if err != nil {
-				return blocks, err
-			}
+			// Client->server subobject content block header (0x2b23f8c: when !Connection->IsServer(),
+			// WriteContentBlockHeader writes only SubObjectGUID without bStablyNamed).
 			guid, err := r.ReadIntPacked64()
 			if err != nil {
 				return blocks, err
 			}
 			blk.SubobjectGUID = guid
-			if stablyNamed == 0 {
-				if _, err := r.ReadBit(); err != nil { // bDeleteSubObject
-					return blocks, err
-				}
-				if _, err := r.ReadIntPacked64(); err != nil { // class/outer
-					return blocks, err
-				}
-			}
 		}
 		payloadBits, err := r.ReadIntPacked()
 		if err != nil {
@@ -407,10 +453,139 @@ func (rw *RepWriter) WriteUniqueNetIDRepl(handle uint32, ossType, id string) {
 	rw.w.WriteFString(id)
 }
 
+// WriteFName serializes a non-hardcoded FName using UE 5.6 UPackageMap::SerializeName
+// (bHardcoded=0, FString Name, int32 Number=0).
+func (w *BitWriter) WriteFName(name string) {
+	w.WriteBit(0) // bHardcoded = 0
+	w.WriteFString(name)
+	w.WriteInt32(0) // Number = 0
+}
+
+// WriteGameplayTag serializes an FGameplayTag using UE 5.6 FGameplayTag::NetSerialize_Packed
+// (verified at 0x25b3404 for EngineNetVer 42 >= 36: bUseFastReplication=0,
+// bUseDynamicReplication=0, followed by Ar << TagName).
+func (w *BitWriter) WriteGameplayTag(tag string) {
+	w.WriteBit(0) // bUseFastReplication = 0
+	w.WriteBit(0) // bUseDynamicReplication = 0
+	w.WriteFName(tag)
+}
+
+// WriteMinimalReplicationTagCountMap serializes a Spicewood FMinimalReplicationTagCountMap
+// property (verified against 0x3b94f80 and DefaultGame.ini MinimalReplicationTagCountBits=10).
+func (rw *RepWriter) WriteMinimalReplicationTagCountMap(handle uint32, tags []string) {
+	rw.w.WriteIntPacked(handle)
+	rw.w.WriteBits(uint64(len(tags)), MinimalReplicationTagCountBits)
+	for _, tag := range tags {
+		rw.w.WriteGameplayTag(tag)
+	}
+}
+
 // Finish writes the terminating Handle=0 and returns (bytes, numBits).
 func (rw *RepWriter) Finish() ([]byte, int) {
 	rw.w.WriteIntPacked(0)
 	return rw.w.Bytes(), rw.w.NumBits()
+}
+
+// ActorRPC represents a decoded UE 5.6 ActorChannel RPC content block
+// (bHasRepLayout=0).
+type ActorRPC struct {
+	FieldNetIndex uint32
+	ParamPayload  []byte
+	ParamBits     int
+}
+
+// ParseActorRPC decodes a single bHasRepLayout=0 content block's FieldNetIndex
+// and RPC parameter payload using the target class's MaxNetFieldIndex.
+func ParseActorRPC(blk ActorContentBlock, maxFieldNetIndex uint32) (ActorRPC, error) {
+	r := NewBitReader(blk.Payload, blk.PayloadBits)
+	fieldIdx, err := r.ReadInt(maxFieldNetIndex)
+	if err != nil {
+		return ActorRPC{}, err
+	}
+	paramBits, err := r.ReadIntPacked()
+	if err != nil {
+		return ActorRPC{}, err
+	}
+	if int(paramBits) > r.BitsLeft() {
+		return ActorRPC{}, ErrBitUnderflow
+	}
+	bw := NewBitWriter(int(paramBits))
+	rem := int(paramBits)
+	for rem >= 8 {
+		by, err := r.ReadUint8()
+		if err != nil {
+			return ActorRPC{}, err
+		}
+		bw.WriteUint8(by)
+		rem -= 8
+	}
+	if rem > 0 {
+		bits, err := r.ReadBits(rem)
+		if err != nil {
+			return ActorRPC{}, err
+		}
+		bw.WriteBits(bits, rem)
+	}
+	return ActorRPC{
+		FieldNetIndex: fieldIdx,
+		ParamPayload:  bw.Bytes(),
+		ParamBits:     int(paramBits),
+	}, nil
+}
+
+// BuildActorRPCBunch builds an ActorChannel RPC bunch (bHasRepLayout=0, bIsActor=1)
+// using UE 5.6 FClassNetCache FieldNetIndex + packed parameter payload bit count.
+func BuildActorRPCBunch(chIndex, chSeq uint32, reliable bool, fieldNetIndex, maxFieldNetIndex uint32, paramPayload []byte, paramBits int) *Bunch {
+	blk := NewBitWriter(64 + paramBits)
+	blk.WriteInt(fieldNetIndex, maxFieldNetIndex)
+	blk.WriteIntPacked(uint32(paramBits))
+	writePayloadBits(blk, paramPayload, paramBits)
+
+	w := NewBitWriter(blk.NumBits() + 32)
+	WriteActorContentBlock(w, false, blk.Bytes(), blk.NumBits())
+	return &Bunch{
+		Reliable:   reliable,
+		ChIndex:    chIndex,
+		ChSequence: chSeq,
+		ChName:     "Actor",
+		Data:       w.Bytes(),
+		DataBits:   w.NumBits(),
+	}
+}
+
+// BuildClientRestartBunch builds APlayerController::ClientRestart(APawn* NewPawn)
+// (FieldNetIndex=41 on BP_GameplayPlayerController_C) so the client exits
+// NAME_Spectating, binds camera/input to pawnGUID, and replies with
+// ServerAcknowledgePossession.
+func BuildClientRestartBunch(chIndex, chSeq uint32, pawnGUID uint64) *Bunch {
+	pw := NewBitWriter(32)
+	if pawnGUID != 0 {
+		pw.WriteBit(1) // param 0 non-default
+		pw.WriteIntPacked64(pawnGUID)
+	} else {
+		pw.WriteBit(0)
+	}
+	return BuildActorRPCBunch(chIndex, chSeq, true, RPCClientRestart, PCMaxNetFieldIndex, pw.Bytes(), pw.NumBits())
+}
+
+// BuildSubobjectUpdateBunch assembles a reliable ActorChannel RepLayout update
+// targeting a stably-named default subobject (e.g. BP_PlayerCharacter_C.AbilitySystem).
+func BuildSubobjectUpdateBunch(chIndex, chSeq uint32, exports []NetGUIDExport, subobjectGUID uint64, repData []byte, repBits int) *Bunch {
+	w := NewBitWriter(256 + repBits)
+	hasExports := len(exports) > 0
+	if hasExports {
+		WriteNetGUIDExports(w, exports)
+	}
+	WriteSubobjectContentBlock(w, true, subobjectGUID, true, repData, repBits)
+	return &Bunch{
+		Reliable:             true,
+		ChIndex:              chIndex,
+		HasPackageMapExports: hasExports,
+		ChSequence:           chSeq,
+		ChName:               "Actor",
+		Data:                 w.Bytes(),
+		DataBits:             w.NumBits(),
+	}
 }
 
 // BuildActorOpenBunch assembles a complete ActorChannel initial open bunch

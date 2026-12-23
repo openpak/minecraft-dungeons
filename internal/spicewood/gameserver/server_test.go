@@ -480,18 +480,35 @@ func TestCleanRoomMultiplayerReplication(t *testing.T) {
 		return c, sSeq, cSeq
 	}
 
-	// Alice joins -> receives her 5 initial actor bunches (ch 2,3,4,5 + possess on 4).
+	// Alice joins -> receives her 7 initial actor bunches
+	// (ch 4..7 open + possess + ClientRestart on ch 6 + AbilitySystem init on ch 7).
 	cAlice, _, _ := joinPeer("prof-alice", "char-alice")
-	for i := 0; i < 5; i++ {
-		if _, _, err := ue5.ParseGamePacket(readUDP(t, cAlice)); err != nil {
-			t.Fatalf("alice initial actor %d: %v", i, err)
+	gotClientRestart := false
+	for i := 0; i < 7; i++ {
+		_, bunches, err := ue5.ParseGamePacket(readUDP(t, cAlice))
+		if err != nil || len(bunches) != 1 {
+			t.Fatalf("alice initial actor %d: bunches=%d err=%v", i, len(bunches), err)
+		}
+		if bunches[0].ChIndex == 6 && !bunches[0].Open {
+			if blks, berr := ue5.ParseActorContentBlocks(bunches[0].Data, bunches[0].DataBits, bunches[0].HasPackageMapExports); berr == nil {
+				for _, blk := range blks {
+					if !blk.HasRepLayout && blk.IsActor {
+						if rpc, rerr := ue5.ParseActorRPC(blk, ue5.PCMaxNetFieldIndex); rerr == nil && rpc.FieldNetIndex == ue5.RPCClientRestart {
+							gotClientRestart = true
+						}
+					}
+				}
+			}
 		}
 	}
+	if !gotClientRestart {
+		t.Fatalf("alice did not receive ClientRestart RPC on ch=6")
+	}
 
-	// Bob joins -> Bob receives his 5 own bunches + 2 simulated-proxy bunches for Alice (ch 8,9).
+	// Bob joins -> Bob receives his 7 own bunches + 2 simulated-proxy bunches for Alice (ch 8,9).
 	cBob, _, _ := joinPeer("prof-bob", "char-bob")
 	bobOpenCh := map[uint32]bool{}
-	for i := 0; i < 7; i++ {
+	for i := 0; i < 9; i++ {
 		_, bunches, err := ue5.ParseGamePacket(readUDP(t, cBob))
 		if err != nil || len(bunches) != 1 {
 			t.Fatalf("bob actor %d: bunches=%d err=%v", i, len(bunches), err)
