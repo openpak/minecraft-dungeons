@@ -333,14 +333,16 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	s.sendBunch(peer, ue5.BuildSubobjectUpdateBunch(heroCh, heroASCSeq, ascExports, heroASCGUID, ascData, ascBits))
 
 	// Fallback timer: normally ServerAcknowledgePossession triggers dismissal
-	// immediately once the Switch finishes streaming Overworld sublevels (~5s)
-	// and executes ClientRestart(heroGUID). Keep a 15s safety fallback.
-	time.AfterFunc(15*time.Second, func() {
+	// immediately once the client finishes streaming Overworld sublevels (up to
+	// ~45s on initial Camp load) and executes ClientRestart(heroGUID). Keep a
+	// 75s safety fallback so we never fire SW.State.Movement.Immovable 1 -> 0
+	// before Controller / InputStateMachine is bound.
+	time.AfterFunc(75*time.Second, func() {
 		select {
 		case <-s.stopCh:
 			return
 		default:
-			s.triggerTransitionDismiss(peer)
+			s.triggerTransitionDismiss(peer, false)
 		}
 	})
 
@@ -464,17 +466,34 @@ func (s *session) runWorldTicker() {
 	}
 }
 
-// triggerTransitionDismiss toggles SW_State_TransitionScreenRequested (1 -> 0)
-// on peer's locally-controlled Hero USWAbilitySystemComponent so
-// UTransitionScreenComponent (0x551ec3c) calls WorldTransitionEnd ->
-// SWUIViewport::RemoveLoadingScreen (0x47e5490). Safe to call multiple times.
-func (s *session) triggerTransitionDismiss(peer *cleanPeer) {
+// triggerTransitionDismiss toggles SW.State.TransitionScreenRequested and
+// SW.State.Movement.Immovable (1 -> 0) on peer's locally-controlled Hero
+// USWAbilitySystemComponent so UTransitionScreenComponent (0x551ec3c) calls
+// WorldTransitionEnd -> SWUIViewport::RemoveLoadingScreen (0x47e5490) and
+// APlayerCharacter::UpdateInputStateFromTagChange (0x54bfd94) emits
+// SW.StateTree.Event.EnableAllInput on PC->InputStateMachine.
+// When afterPossess is true (called from ServerAcknowledgePossession), it will
+// still fire once even if the fallback timer fired earlier.
+func (s *session) triggerTransitionDismiss(peer *cleanPeer, afterPossess bool) {
 	s.mu.Lock()
-	if !peer.worldSpawned || peer.transitionDismissed {
+	if !peer.worldSpawned {
 		s.mu.Unlock()
 		return
 	}
-	peer.transitionDismissed = true
+	if afterPossess {
+		if peer.inputUnlockedAfterPossess {
+			s.mu.Unlock()
+			return
+		}
+		peer.inputUnlockedAfterPossess = true
+		peer.transitionDismissed = true
+	} else {
+		if peer.transitionDismissed {
+			s.mu.Unlock()
+			return
+		}
+		peer.transitionDismissed = true
+	}
 	heroCh, ok := peer.actorChByGUID[peer.heroGUID]
 	if !ok {
 		s.mu.Unlock()
@@ -498,7 +517,7 @@ func (s *session) triggerTransitionDismiss(peer *cleanPeer) {
 	s.sendBunch(peer, ue5.BuildSubobjectUpdateBunch(heroCh, addSeq, nil, ascGUID, addData, addBits))
 
 	s.broker.log.Info("spicewood transition & immovable tags added (1 -> 0 pending)",
-		"party", s.partyID, "user", uid, "heroCh", heroCh, "ascGUID", ascGUID)
+		"party", s.partyID, "user", uid, "heroCh", heroCh, "ascGUID", ascGUID, "afterPossess", afterPossess)
 
 	// Step 2: 300ms later, clear SW.State.TransitionScreenRequested and
 	// SW.State.Movement.Immovable (keeping SW.State.Life.Alive active) to fire
@@ -524,8 +543,74 @@ func (s *session) triggerTransitionDismiss(peer *cleanPeer) {
 		s.sendBunch(peer, ue5.BuildSubobjectUpdateBunch(ch, clearSeq, nil, ascGUID, clearData, clearBits))
 
 		s.broker.log.Info("spicewood transition & immovable tags cleared (WorldTransitionEnd + EnableAllInput, Life.Alive active)",
+			"party", s.partyID, "user", uid, "heroCh", ch, "ascGUID", ascGUID, "afterPossess", afterPossess)
+	})
+}
+
+// pulseInputUnlock sends a clean SW.State.Movement.Immovable (1 -> 0) edge
+// while keeping SW.State.Life.Alive active, ensuring EnableAllInput fires after
+// TransitionScreen::CompletedInitialTransitions finishes initializing UI/input.
+func (s *session) pulseInputUnlock(peer *cleanPeer) {
+	s.mu.Lock()
+	if !peer.worldSpawned || peer.inputUnlockedAfterTransitions {
+		s.mu.Unlock()
+		return
+	}
+	peer.inputUnlockedAfterTransitions = true
+	heroCh, ok := peer.actorChByGUID[peer.heroGUID]
+	if !ok {
+		s.mu.Unlock()
+		return
+	}
+	ascGUID := peer.heroASCGUID
+	addSeq := peer.nextChSeqLocked(heroCh)
+	uid := peer.primaryUserID
+	s.mu.Unlock()
+
+	addRep := ue5.NewRepWriter()
+	addRep.WriteMinimalReplicationTagCountMap(ue5.RepASCReplicatedLooseTags, []string{
+		tagLifeAlive,
+		tagMovementImmovable,
+	})
+	addData, addBits := addRep.Finish()
+	s.sendBunch(peer, ue5.BuildSubobjectUpdateBunch(heroCh, addSeq, nil, ascGUID, addData, addBits))
+
+	time.AfterFunc(300*time.Millisecond, func() {
+		select {
+		case <-s.stopCh:
+			return
+		default:
+		}
+		s.mu.Lock()
+		ch, ok := peer.actorChByGUID[peer.heroGUID]
+		if !ok {
+			s.mu.Unlock()
+			return
+		}
+		clearSeq := peer.nextChSeqLocked(ch)
+		s.mu.Unlock()
+
+		clearRep := ue5.NewRepWriter()
+		clearRep.WriteMinimalReplicationTagCountMap(ue5.RepASCReplicatedLooseTags, []string{tagLifeAlive})
+		clearData, clearBits := clearRep.Finish()
+		s.sendBunch(peer, ue5.BuildSubobjectUpdateBunch(ch, clearSeq, nil, ascGUID, clearData, clearBits))
+
+		s.broker.log.Info("spicewood post-transition input unlock pulse completed (EnableAllInput)",
 			"party", s.partyID, "user", uid, "heroCh", ch, "ascGUID", ascGUID)
 	})
+}
+
+func (s *session) allowDiagLog(peer *cleanPeer) bool {
+	if s.broker.cfg.Observer != nil {
+		return true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if peer.diagLogs >= 15 {
+		return false
+	}
+	peer.diagLogs++
+	return true
 }
 
 // handleActorBunch processes incoming client->server ActorChannel bunches
@@ -572,7 +657,7 @@ func (s *session) handleActorBunch(peer *cleanPeer, b *ue5.Bunch) {
 				continue
 			}
 		}
-		if s.broker.cfg.Observer != nil {
+		if s.allowDiagLog(peer) {
 			s.broker.log.Info("ue5 actor content block c2s",
 				"party", s.partyID, "ch", b.ChIndex, "actorGUID", actorGUID,
 				"idx", i, "hasRep", blk.HasRepLayout, "isActor", blk.IsActor,
@@ -597,7 +682,7 @@ func (s *session) handleHeroRPC(peer *cleanPeer, rpc ue5.ActorRPC) {
 	case ue5.RPCHeroSetReadyToPlayInternal:
 		s.broker.log.Info("ue5 hero rpc SetReadyToPlayInternal", "party", s.partyID, "paramBits", rpc.ParamBits)
 	default:
-		if s.broker.cfg.Observer != nil {
+		if s.allowDiagLog(peer) {
 			s.broker.log.Info("ue5 hero rpc c2s",
 				"party", s.partyID, "fieldIdx", rpc.FieldNetIndex,
 				"paramBits", rpc.ParamBits, "hex", hexPreview(rpc.ParamPayload))
@@ -608,7 +693,7 @@ func (s *session) handleHeroRPC(peer *cleanPeer, rpc ue5.ActorRPC) {
 func (s *session) handleServerMovePacked(peer *cleanPeer, rpc ue5.ActorRPC) {
 	mv, err := ue5.ParseServerMovePacked(rpc.ParamPayload, rpc.ParamBits)
 	if err != nil {
-		if s.broker.cfg.Observer != nil {
+		if s.allowDiagLog(peer) {
 			s.broker.log.Info("ue5 hero ServerMovePacked parse error",
 				"party", s.partyID, "paramBits", rpc.ParamBits, "hex", hexPreview(rpc.ParamPayload), "err", err)
 		}
@@ -694,11 +779,22 @@ func (s *session) handleHeroSubobjectRPC(peer *cleanPeer, blk ue5.ActorContentBl
 	case "TransitionScreen":
 		s.broker.log.Info("spicewood player completed initial transitions",
 			"party", s.partyID, "outerGUID", blk.SubobjectOuterGUID, "payloadBits", blk.PayloadBits)
+		time.AfterFunc(600*time.Millisecond, func() {
+			select {
+			case <-s.stopCh:
+				return
+			default:
+				s.pulseInputUnlock(peer)
+			}
+		})
 	case "CharMoveComp":
-		s.broker.log.Debug("ue5 hero CharMoveComp rpc c2s",
-			"party", s.partyID, "payloadBits", blk.PayloadBits)
+		if s.allowDiagLog(peer) {
+			s.broker.log.Info("ue5 hero CharMoveComp rpc c2s",
+				"party", s.partyID, "subGUID", blk.SubobjectGUID,
+				"payloadBits", blk.PayloadBits, "hex", hexPreview(blk.Payload))
+		}
 	default:
-		if s.broker.cfg.Observer != nil {
+		if s.allowDiagLog(peer) {
 			s.broker.log.Info("ue5 hero subobject rpc c2s",
 				"party", s.partyID, "subGUID", blk.SubobjectGUID,
 				"outerGUID", blk.SubobjectOuterGUID, "subPath", blk.SubobjectPath,
@@ -721,7 +817,7 @@ func (s *session) handlePlayerControllerRPC(peer *cleanPeer, rpc ue5.ActorRPC) {
 		s.mu.Unlock()
 		s.broker.log.Info("spicewood player acknowledged hero possession",
 			"party", s.partyID, "user", uid, "pawnGUID", ackGUID)
-		s.triggerTransitionDismiss(peer)
+		s.triggerTransitionDismiss(peer, true)
 
 	case ue5.RPCServerSetNetConnectionSpeed:
 		var speed int32
@@ -761,7 +857,7 @@ func (s *session) handlePlayerControllerRPC(peer *cleanPeer, rpc ue5.ActorRPC) {
 		}
 
 	default:
-		if s.broker.cfg.Observer != nil {
+		if s.allowDiagLog(peer) {
 			s.broker.log.Info("ue5 pc rpc c2s",
 				"party", s.partyID, "fieldIdx", rpc.FieldNetIndex,
 				"paramBits", rpc.ParamBits, "hex", hexPreview(rpc.ParamPayload))

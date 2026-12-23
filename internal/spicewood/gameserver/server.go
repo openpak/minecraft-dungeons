@@ -446,10 +446,13 @@ type cleanPeer struct {
 	moveCount           uint64
 	lastMoveTS          float32
 	lastMoveBroadcast   time.Time
-	worldSpawned        bool
-	possessedAcked      bool
-	transitionDismissed bool
-	lastSeen            time.Time
+	worldSpawned                  bool
+	possessedAcked                bool
+	transitionDismissed           bool
+	inputUnlockedAfterPossess     bool
+	inputUnlockedAfterTransitions bool
+	diagLogs                      int
+	lastSeen                      time.Time
 }
 
 type relayGuest struct {
