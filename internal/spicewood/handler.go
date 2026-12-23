@@ -60,6 +60,7 @@ func IsSpicewoodRequest(r *http.Request) bool {
 		strings.HasPrefix(p, "/spicewoodconfig/") ||
 		strings.HasPrefix(p, "/dev/spicewood") ||
 		strings.HasPrefix(p, "/websocket/") ||
+		strings.HasPrefix(p, "/account/") ||
 		p == "/accessibility/dungeons" ||
 		p == "/terms/minecraft-dungeons" ||
 		p == "/api/v2/logs"
@@ -315,6 +316,10 @@ func (h *Handler) dispatch(w http.ResponseWriter, r *http.Request, path, lower s
 	}
 
 	switch {
+	case lower == "/account/nintendo/link", lower == "/account/playstation/link", lower == "/account/steam/link",
+		lower == "/account/nintendo/unlink", lower == "/account/playstation/unlink", lower == "/account/steam/unlink":
+		_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 64<<10))
+		writeJSON(w, http.StatusOK, map[string]any{"linked": strings.HasSuffix(lower, "/link")})
 	case lower == "/spicewood/entitlement/nintendo":
 		h.handleNintendoEntitlements(w, r, id)
 	case lower == "/spicewood/profiles/inventory":
