@@ -248,7 +248,7 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 		ActorGUID:       pcGUID,
 		ArchetypeGUID:   guidCDOPCBP,
 		LevelGUID:       0,
-		ChannelOpenTail: []byte{0}, // APlayerController::OnActorChannelOpen NetPlayerIndex=0
+		ChannelOpenTail: []byte{0, 0, 0, 0, 0}, // APlayerController::OnActorChannelOpen (0x30396d0): uint8 NetPlayerIndex=0 + uint32 (EngineNetVer 42 >= 41)
 	}, pcData, pcBits))
 
 	// Build & send 4: BP_PlayerCharacter_C (Hero)
