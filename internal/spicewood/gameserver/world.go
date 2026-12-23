@@ -306,12 +306,15 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	heroRep.WriteObjectGUID(ue5.RepPawnController, pcGUID)
 	heroRep.WriteUint8(ue5.RepCharacterReplicatedMovementMode, ue5.MoveModeWalking)
 	heroData, heroBits := heroRep.Finish()
+	heroTail, heroTailBits := ue5.BuildDungeonsCharacterChannelOpenTail()
 	s.sendBunch(peer, ue5.BuildActorOpenBunch(heroCh, heroSeq, heroExports, ue5.NewActorParams{
-		ActorGUID:     heroGUID,
-		ArchetypeGUID: guidCDOHeroBP,
-		LevelGUID:     0,
-		HasLocation:   true,
-		Location:      pos,
+		ActorGUID:           heroGUID,
+		ArchetypeGUID:       guidCDOHeroBP,
+		LevelGUID:           0,
+		HasLocation:         true,
+		Location:            pos,
+		ChannelOpenTail:     heroTail,
+		ChannelOpenTailBits: heroTailBits,
 	}, heroData, heroBits))
 
 	// Build & send 5: Possess Hero on BP_GameplayPlayerController_C
@@ -416,12 +419,15 @@ func (s *session) replicateRemotePlayer(dst, src *cleanPeer) {
 		Rotation:       rot,
 	})
 	heroData, heroBits := heroRep.Finish()
+	heroTail, heroTailBits := ue5.BuildDungeonsCharacterChannelOpenTail()
 	s.sendBunch(dst, ue5.BuildActorOpenBunch(heroCh, heroSeq, heroExports, ue5.NewActorParams{
-		ActorGUID:     heroGUID,
-		ArchetypeGUID: guidCDOHeroBP,
-		LevelGUID:     0,
-		HasLocation:   true,
-		Location:      pos,
+		ActorGUID:           heroGUID,
+		ArchetypeGUID:       guidCDOHeroBP,
+		LevelGUID:           0,
+		HasLocation:         true,
+		Location:            pos,
+		ChannelOpenTail:     heroTail,
+		ChannelOpenTailBits: heroTailBits,
 	}, heroData, heroBits))
 }
 

@@ -105,6 +105,83 @@ func TestWriteNewActorHeaderWithLocationAndTail(t *testing.T) {
 	}
 }
 
+func TestDungeonsCharacterChannelOpenTailLayout(t *testing.T) {
+	tail, tailBits := BuildDungeonsCharacterChannelOpenTail()
+	if tailBits != 105 {
+		t.Fatalf("tailBits = %d, want 105", tailBits)
+	}
+
+	heroRep := NewRepWriter()
+	heroRep.WriteBool(RepActorReplicateMovement, true)
+	heroRep.WriteRole(RepActorRemoteRole, RoleAutonomousProxy)
+	heroRep.WriteObjectGUID(RepActorOwner, 6)
+	heroRep.WriteRole(RepActorRole, RoleAuthority)
+	heroRep.WriteObjectGUID(RepPawnPlayerState, 4)
+	heroRep.WriteObjectGUID(RepPawnController, 6)
+	heroRep.WriteUint8(RepCharacterReplicatedMovementMode, MoveModeWalking)
+	repData, repBits := heroRep.Finish()
+
+	b := BuildActorOpenBunch(7, 1, nil, NewActorParams{
+		ActorGUID:           8,
+		ArchetypeGUID:       21,
+		LevelGUID:           0,
+		HasLocation:         true,
+		Location:            Vec3{X: -267120, Y: -12790, Z: 6292},
+		ChannelOpenTail:     tail,
+		ChannelOpenTailBits: tailBits,
+	}, repData, repBits)
+
+	r := NewBitReader(b.Data, b.DataBits)
+	// SerializeNewActor header
+	ag, _ := r.ReadIntPacked64()
+	cg, _ := r.ReadIntPacked64()
+	lg, _ := r.ReadIntPacked64()
+	if ag != 8 || cg != 21 || lg != 0 {
+		t.Fatalf("GUIDs mismatch: %d %d %d", ag, cg, lg)
+	}
+	hasLoc, _ := r.ReadBit()
+	useQuant, _ := r.ReadBit()
+	loc, err := ReadPackedVector(r, 10.0)
+	if err != nil || hasLoc != 1 || useQuant != 1 || loc.X != -267120 || loc.Y != -12790 || loc.Z != 6292 {
+		t.Fatalf("Location mismatch: err=%v hasLoc=%d quant=%d loc=%+v", err, hasLoc, useQuant, loc)
+	}
+	_, _ = r.ReadBit() // rot
+	_, _ = r.ReadBit() // scale
+	_, _ = r.ReadBit() // vel
+
+	// ADungeonsBaseCharacter::OnActorChannelOpen (0x54abf8c):
+	// FName (bHardcoded=1 + IntPacked(0)), uint64(0), int32(0).
+	name, err := r.ReadFName()
+	if err != nil || name != "" {
+		t.Fatalf("OnActorChannelOpen FName mismatch: name=%q err=%v", name, err)
+	}
+	f958, err := r.ReadBits(64)
+	if err != nil || f958 != 0 {
+		t.Fatalf("OnActorChannelOpen field_958 mismatch: %#x err=%v", f958, err)
+	}
+	arrCnt, err := r.ReadInt32()
+	if err != nil || arrCnt != 0 {
+		t.Fatalf("OnActorChannelOpen TArray count mismatch: %d err=%v", arrCnt, err)
+	}
+
+	// Content block header immediately follows (bHasRepLayout=1, bIsActor=1, PayloadBits=repBits).
+	hasRep, _ := r.ReadBit()
+	isActor, _ := r.ReadBit()
+	pBits, _ := r.ReadIntPacked()
+	if hasRep != 1 || isActor != 1 || int(pBits) != repBits {
+		t.Fatalf("content block header mismatch: hasRep=%d isActor=%d pBits=%d want %d", hasRep, isActor, pBits, repBits)
+	}
+	// Verify initial RepLayout bDoChecksum=0 + Handle 1 (bReplicateMovement=1) + Handle 5 (RemoteRole=2).
+	ck, _ := r.ReadBit()
+	h1, _ := r.ReadIntPacked()
+	v1, _ := r.ReadBit()
+	h5, _ := r.ReadIntPacked()
+	v5, _ := r.ReadBits(3)
+	if ck != 0 || h1 != RepActorReplicateMovement || v1 != 1 || h5 != RepActorRemoteRole || v5 != uint64(RoleAutonomousProxy) {
+		t.Fatalf("RepLayout mismatch: ck=%d h1=%d v1=%d h5=%d v5=%d", ck, h1, v1, h5, v5)
+	}
+}
+
 func TestRepWriterAndContentBlock(t *testing.T) {
 	rw := NewRepWriter()
 	rw.WriteBool(RepGameStateReplicatedHasBegun, true)

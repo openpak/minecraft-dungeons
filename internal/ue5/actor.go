@@ -355,8 +355,29 @@ type NewActorParams struct {
 	Scale          Vec3
 	HasVelocity    bool
 	Velocity       Vec3
-	// Optional OnActorChannelOpen tail bytes (e.g. []byte{0} NetPlayerIndex for APlayerController).
-	ChannelOpenTail []byte
+	// Optional OnActorChannelOpen tail (e.g. 5 bytes for APlayerController::OnActorChannelOpen,
+	// or 105-bit ADungeonsBaseCharacter::OnActorChannelOpen via BuildDungeonsCharacterChannelOpenTail).
+	// When ChannelOpenTailBits > 0, exactly that many bits are written; otherwise full bytes of ChannelOpenTail.
+	ChannelOpenTail     []byte
+	ChannelOpenTailBits int
+}
+
+// BuildDungeonsCharacterChannelOpenTail encodes the exact 105-bit payload read
+// by ADungeonsBaseCharacter::OnActorChannelOpen (Switch v1.2.2.0 0x54abf8c,
+// inherited by APlayerCharacter / BP_PlayerCharacter_C):
+//   - FName field_950 via UPackageMap::StaticSerializeName (0x33d224):
+//     bHardcoded=1 (1 bit) + SerializeIntPacked(0) (8 bits) -> NAME_None
+//   - uint64 field_958 (64 bits = 0)
+//   - TArray<UObject*> Count via 0x337550 (int32 = 0, 32 bits)
+// Without this tail, OnActorChannelOpen consumes the initial RepLayout block
+// and corrupts Hero replication (leaving LocalRole=ROLE_SimulatedProxy).
+func BuildDungeonsCharacterChannelOpenTail() ([]byte, int) {
+	w := NewBitWriter(128)
+	w.WriteBit(1)        // bHardcoded = 1 (0x33d224)
+	w.WriteIntPacked(0)  // EName::NAME_None = 0 -> field_950 = NAME_None
+	w.WriteUint64(0)     // field_958 = 0
+	w.WriteInt32(0)      // TArray<UObject*>.Num = 0 (0x337550)
+	return w.Bytes(), w.NumBits()
 }
 
 // WritePackedVectorLWC serializes an FVector using UE 5.6 ReadPackedVector<10>
@@ -405,7 +426,9 @@ func WriteNewActorHeader(w *BitWriter, p NewActorParams) {
 		w.WriteBit(0)
 	}
 
-	if len(p.ChannelOpenTail) > 0 {
+	if p.ChannelOpenTailBits > 0 {
+		writePayloadBits(w, p.ChannelOpenTail, p.ChannelOpenTailBits)
+	} else if len(p.ChannelOpenTail) > 0 {
 		w.WriteBytes(p.ChannelOpenTail)
 	}
 }
@@ -751,7 +774,7 @@ func (w *BitWriter) WriteFName(name string) {
 	w.WriteInt32(0) // Number = 0
 }
 
-// ReadFName decodes UE 5.6 UPackageMap::SerializeName.
+// ReadFName decodes UE 5.6 UPackageMap::SerializeName (0x33d224).
 func (r *BitReader) ReadFName() (string, error) {
 	bHardcoded, err := r.ReadBit()
 	if err != nil {
@@ -759,9 +782,6 @@ func (r *BitReader) ReadFName() (string, error) {
 	}
 	if bHardcoded != 0 {
 		if _, err := r.ReadIntPacked(); err != nil {
-			return "", err
-		}
-		if _, err := r.ReadInt32(); err != nil {
 			return "", err
 		}
 		return "", nil
