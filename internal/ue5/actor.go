@@ -55,18 +55,20 @@ const (
 	RepPawnPlayerState       uint32 = 18
 	RepPawnController        uint32 = 19
 
-	// UActorComponent (handles 1..2; bReplicates=1, bIsActive=2 verified at 0x8b27850..0x8b27860).
-	RepComponentReplicates uint32 = 1
-	RepComponentIsActive   uint32 = 2
+	// UActorComponent (handles 1..2; bIsActive=1, bReplicates=2 sorted by offset 0xb8 + name).
+	RepComponentIsActive   uint32 = 1
+	RepComponentReplicates uint32 = 2
 
-	// UAbilitySystemComponent / USWAbilitySystemComponent (inherits UActorComponent 1..2;
-	// all 14 CPF_Net props in 0x8e39b80..0x8e39c88 occupy 1 handle each because all struct
-	// fields implement NetSerialize / NetDeltaSerialize).
-	RepASCOwnerActor               uint32 = 5
-	RepASCAvatarActor              uint32 = 6
-	RepASCMinimalReplicationTags   uint32 = 13
-	RepASCReplicatedLooseTags      uint32 = 15
-	RepASCReplicatedPredictionKeys uint32 = 16
+	// UGameplayTasksComponent (inherits UActorComponent 1..2; SimulatedTasks=3 at 0x8dfeed0).
+	RepGameplayTasksSimulatedTasks uint32 = 3
+
+	// UAbilitySystemComponent / USWAbilitySystemComponent (inherits UGameplayTasksComponent 1..3;
+	// all 14 CPF_Net props in 0x8e39b80..0x8e39c88 occupy 1 handle each, handles 4..17).
+	RepASCOwnerActor               uint32 = 6
+	RepASCAvatarActor              uint32 = 7
+	RepASCMinimalReplicationTags   uint32 = 14
+	RepASCReplicatedLooseTags      uint32 = 16
+	RepASCReplicatedPredictionKeys uint32 = 17
 
 	// MinimalReplicationTagCountBits from DefaultGame.ini:99 (Switch v1.2.2.0).
 	MinimalReplicationTagCountBits = 10

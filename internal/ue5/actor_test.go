@@ -351,7 +351,8 @@ func TestSubobjectMinimalReplicationTagCountMapLayout(t *testing.T) {
 		t.Fatalf("subobject content block mismatch: hasRep=%d isActor=%d subGUID=%d stably=%d bits=%d want %d",
 			hasRep, isActor, subGUID, stablyNamed, payBits, repBits)
 	}
-	// Inner RepLayout payload: bDoChecksum=0, handle=15, 10-bit count=1, bFast=0, bDyn=0, bHardcoded=0, FString, int32(0), handle=0.
+	// Inner RepLayout payload: bDoChecksum=0, handle=16 (after UGameplayTasksComponent::SimulatedTasks=3),
+	// 10-bit count=1, bFast=0, bDyn=0, bHardcoded=0, FString, int32(0), handle=0.
 	chk, _ := r.ReadBit()
 	h, _ := r.ReadIntPacked()
 	cnt, _ := r.ReadBits(MinimalReplicationTagCountBits)
@@ -361,7 +362,7 @@ func TestSubobjectMinimalReplicationTagCountMapLayout(t *testing.T) {
 	tag, _ := r.ReadFString()
 	num, _ := r.ReadInt32()
 	term, _ := r.ReadIntPacked()
-	if chk != 0 || h != RepASCReplicatedLooseTags || cnt != 1 || fast != 0 || dyn != 0 || hard != 0 ||
+	if chk != 0 || h != 16 || cnt != 1 || fast != 0 || dyn != 0 || hard != 0 ||
 		tag != "SW_State_TransitionScreenRequested" || num != 0 || term != 0 || r.BitsLeft() != 0 {
 		t.Fatalf("tag count map mismatch: chk=%d h=%d cnt=%d fast=%d dyn=%d hard=%d tag=%q num=%d term=%d left=%d",
 			chk, h, cnt, fast, dyn, hard, tag, num, term, r.BitsLeft())

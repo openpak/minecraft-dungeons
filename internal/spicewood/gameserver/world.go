@@ -302,9 +302,10 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	ascData, ascBits := ascInit.Finish()
 	s.sendBunch(peer, ue5.BuildSubobjectUpdateBunch(heroCh, heroASCSeq, ascExports, heroASCGUID, ascData, ascBits))
 
-	// Fallback timer: if ServerAcknowledgePossession hasn't arrived within 1.2s,
-	// still run the SW_State_TransitionScreenRequested 1 -> 0 dismissal handshake.
-	time.AfterFunc(1200*time.Millisecond, func() {
+	// Fallback timer: normally ServerAcknowledgePossession triggers dismissal
+	// immediately once the Switch finishes streaming Overworld sublevels (~5s)
+	// and executes ClientRestart(heroGUID). Keep a 15s safety fallback.
+	time.AfterFunc(15*time.Second, func() {
 		select {
 		case <-s.stopCh:
 			return
