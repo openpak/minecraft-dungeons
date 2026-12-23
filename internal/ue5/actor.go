@@ -1009,6 +1009,54 @@ func BuildClientAckGoodMoveBunch(chIndex uint32, timeStamp float32) *Bunch {
 	return BuildActorRPCBunch(chIndex, 0, false, RPCHeroClientAckGoodMove, HeroMaxNetFieldIndex, pw.Bytes(), pw.NumBits())
 }
 
+// BuildClientMoveResponsePackedBunch builds an unreliable ACharacter::ClientMoveResponsePacked
+// RPC bunch (FieldNetIndex=32 on BP_PlayerCharacter_C, verified against 0x2968e44,
+// FCharacterMoveResponsePackedBits::NetSerialize 0x26c3504,
+// FCharacterMoveResponseDataContainer::Serialize 0x29e6534, and FVector::NetSerialize 0x16e638
+// with EngineNetVer=42 writing 3 raw little-endian float64s per vector).
+// When goodMove is true, sends a minimal good-move ack (33 inner bits).
+// When goodMove is false, sends a server position/velocity/movement-mode correction
+// (used to hold a spawning Hero above Overworld terrain while World Partition cells stream in
+// and for void-fall recovery).
+func BuildClientMoveResponsePackedBunch(chIndex uint32, timeStamp float32, goodMove bool, loc, vel Vec3, moveMode uint8) *Bunch {
+	inner := NewBitWriter(512)
+	if goodMove {
+		inner.WriteBit(1) // bGoodMove = 1
+		inner.WriteUint32(math.Float32bits(timeStamp))
+	} else {
+		inner.WriteBit(0) // bGoodMove = 0 (correction)
+		inner.WriteUint32(math.Float32bits(timeStamp))
+		inner.WriteBit(0) // bHasBase
+		inner.WriteBit(0) // bHasRotation
+		inner.WriteBit(0) // bRootMotionMontageCorrection
+		inner.WriteBit(0) // bRootMotionSourceCorrection
+		// NewLocation (FVector::NetSerialize 0x16e638, EngineNetVer=42 -> 3x float64)
+		inner.WriteUint64(math.Float64bits(loc.X))
+		inner.WriteUint64(math.Float64bits(loc.Y))
+		inner.WriteUint64(math.Float64bits(loc.Z))
+		// NewVelocity (FVector::NetSerialize 0x16e638, EngineNetVer=42 -> 3x float64)
+		inner.WriteUint64(math.Float64bits(vel.X))
+		inner.WriteUint64(math.Float64bits(vel.Y))
+		inner.WriteUint64(math.Float64bits(vel.Z))
+		inner.WriteBit(0) // bHasAngularVelocity
+		inner.WriteBit(0) // bHasBaseObject
+		inner.WriteBit(0) // bHasBaseBoneName
+		if moveMode != MoveModeWalking {
+			inner.WriteBit(1)
+			inner.WriteUint8(moveMode)
+		} else {
+			inner.WriteBit(0) // defaults to MOVE_Walking (1)
+		}
+		inner.WriteBit(0) // bHasBaseRelativePosition
+		inner.WriteBit(0) // bServerHasBaseComponent
+	}
+	pw := NewBitWriter(inner.NumBits() + 32)
+	pw.WriteBit(1) // param 0 non-default
+	pw.WriteIntPacked(uint32(inner.NumBits()))
+	writePayloadBits(pw, inner.Bytes(), inner.NumBits())
+	return BuildActorRPCBunch(chIndex, 0, false, RPCHeroClientMoveResponsePacked, HeroMaxNetFieldIndex, pw.Bytes(), pw.NumBits())
+}
+
 // BuildActorUnreliableUpdateBunch builds an unreliable ActorChannel RepLayout
 // update bunch (used for high-frequency ReplicatedMovement replication to
 // simulated proxies without stalling reliable channel sequences).

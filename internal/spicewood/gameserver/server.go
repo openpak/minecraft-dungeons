@@ -440,6 +440,7 @@ type cleanPeer struct {
 	heroGUID            uint64
 	heroASCGUID         uint64
 	heroMoveAttrGUID    uint64
+	initialSpawnPos     ue5.Vec3
 	spawnPos            ue5.Vec3
 	heroRot             ue5.Rotator
 	heroVel             ue5.Vec3
@@ -447,6 +448,8 @@ type cleanPeer struct {
 	moveCount           uint64
 	lastMoveTS          float32
 	lastMoveBroadcast   time.Time
+	levelsVisSeen       bool
+	levelsVisAt         time.Time
 	worldSpawned                  bool
 	possessedAcked                bool
 	transitionDismissed           bool

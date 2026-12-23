@@ -613,6 +613,54 @@ func TestWriteRepMovementAndParseServerMovePacked(t *testing.T) {
 	if has != 1 || math.Float32frombits(tsRaw) != 14.25 {
 		t.Fatalf("ClientAckGoodMove param mismatch: has=%d ts=%v", has, math.Float32frombits(tsRaw))
 	}
+
+	// 4. BuildClientMoveResponsePackedBunch round-trip (goodMove=false, MoveModeFlying).
+	corrB := BuildClientMoveResponsePackedBunch(7, 14.25, false, Vec3{X: -267120, Y: -12790, Z: 6392}, Vec3{}, MoveModeFlying)
+	if corrB.Reliable || corrB.ChIndex != 7 {
+		t.Fatalf("unexpected ClientMoveResponsePacked bunch: %+v", corrB)
+	}
+	cblks, err := ParseActorContentBlocks(corrB.Data, corrB.DataBits, false)
+	if err != nil || len(cblks) != 1 {
+		t.Fatalf("ParseActorContentBlocks(corr): len=%d err=%v", len(cblks), err)
+	}
+	crpc, err := ParseActorRPC(cblks[0], HeroMaxNetFieldIndex)
+	if err != nil || crpc.FieldNetIndex != RPCHeroClientMoveResponsePacked {
+		t.Fatalf("ParseActorRPC(corr): rpc=%+v err=%v", crpc, err)
+	}
+	cr := NewBitReader(crpc.ParamPayload, crpc.ParamBits)
+	chas, _ := cr.ReadBit()
+	innerBits, _ := cr.ReadIntPacked()
+	if chas != 1 || innerBits != 435 {
+		t.Fatalf("ClientMoveResponsePacked outer mismatch: has=%d innerBits=%d", chas, innerBits)
+	}
+	bGood, _ := cr.ReadBit()
+	cts, _ := cr.ReadUint32()
+	bBase, _ := cr.ReadBit()
+	bRot, _ := cr.ReadBit()
+	bRM1, _ := cr.ReadBit()
+	bRM2, _ := cr.ReadBit()
+	lx, _ := cr.ReadUint64()
+	ly, _ := cr.ReadUint64()
+	lz, _ := cr.ReadUint64()
+	vx, _ := cr.ReadUint64()
+	vy, _ := cr.ReadUint64()
+	vz, _ := cr.ReadUint64()
+	bAng, _ := cr.ReadBit()
+	bBaseObj, _ := cr.ReadBit()
+	bBaseBone, _ := cr.ReadBit()
+	bHasMode, _ := cr.ReadBit()
+	gotMode, _ := cr.ReadUint8()
+	bRel, _ := cr.ReadBit()
+	bSrvBase, _ := cr.ReadBit()
+	if bGood != 0 || math.Float32frombits(cts) != 14.25 ||
+		bBase != 0 || bRot != 0 || bRM1 != 0 || bRM2 != 0 ||
+		math.Float64frombits(lx) != -267120 || math.Float64frombits(ly) != -12790 || math.Float64frombits(lz) != 6392 ||
+		math.Float64frombits(vx) != 0 || math.Float64frombits(vy) != 0 || math.Float64frombits(vz) != 0 ||
+		bAng != 0 || bBaseObj != 0 || bBaseBone != 0 ||
+		bHasMode != 1 || gotMode != MoveModeFlying || bRel != 0 || bSrvBase != 0 || cr.BitsLeft() != 0 {
+		t.Fatalf("ClientMoveResponsePacked inner mismatch: bGood=%d ts=%v loc=(%v,%v,%v) mode=%d left=%d",
+			bGood, math.Float32frombits(cts), math.Float64frombits(lx), math.Float64frombits(ly), math.Float64frombits(lz), gotMode, cr.BitsLeft())
+	}
 }
 
 func TestDynamicSubobjectAndATRMovementLayout(t *testing.T) {

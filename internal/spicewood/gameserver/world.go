@@ -52,8 +52,18 @@ const (
 )
 
 // defaultOverworldSpawn is TeleportPointActor_CampStart (SW.TeleportPoint.Camp.Start,
-// AreaTag=SW.Area.Camp, Level=Overworld) extracted from DT_WorldTeleportPoints.json.
-var defaultOverworldSpawn = ue5.Vec3{X: -267120, Y: -12790, Z: 6292}
+// AreaTag=SW.Area.Camp, Level=Overworld) extracted from DT_WorldTeleportPoints.json,
+// raised +100 cm in Z so the Hero's capsule spawns cleanly above the ground surface
+// and settles onto Camp terrain once World Partition cells finish streaming.
+var defaultOverworldSpawn = ue5.Vec3{X: -267120, Y: -12790, Z: 6392}
+
+// overworldVoidThresholdZ triggers server-side void-fall recovery back to the
+// player's safe Camp spawn if the Hero drops below terrain (e.g., if physics ticks
+// before World Partition collision finishes streaming in).
+const (
+	overworldVoidThresholdZ = 5800.0
+	terrainStreamHoldWindow = 2500 * time.Millisecond
+)
 
 const defaultOverworldYaw = 130.0
 
@@ -188,11 +198,12 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	// Odd static NetGUID for BP_PlayerCharacter_C's stably-named default subobject
 	// "AbilitySystem" (USWAbilitySystemComponent, created in ADungeonsBaseCharacter 0x542a3a0).
 	peer.heroASCGUID = uint64(101 + slot*2)
-	peer.spawnPos = ue5.Vec3{
+	peer.initialSpawnPos = ue5.Vec3{
 		X: defaultOverworldSpawn.X + float64(slot)*150,
 		Y: defaultOverworldSpawn.Y,
 		Z: defaultOverworldSpawn.Z,
 	}
+	peer.spawnPos = peer.initialSpawnPos
 	peer.heroRot = ue5.Rotator{Yaw: defaultOverworldYaw}
 	peer.heroMoveMode = ue5.MoveModeWalking
 	if peer.displayName == "" {
@@ -755,13 +766,33 @@ func (s *session) handleServerMovePacked(peer *cleanPeer, rpc ue5.ActorRPC) {
 	heroCh := peer.actorChByGUID[peer.heroGUID]
 	heroGUID := peer.heroGUID
 	uid := peer.primaryUserID
+	safePos := peer.initialSpawnPos
+	holdingForTerrain := peer.levelsVisSeen && now.Sub(peer.levelsVisAt) < terrainStreamHoldWindow
+	fellIntoVoid := mv.Location.Z < overworldVoidThresholdZ
+	leavingHold := !holdingForTerrain && mv.MovementMode == ue5.MoveModeFlying
+
+	var correctMode uint8
+	needCorrection := false
+	if holdingForTerrain {
+		needCorrection = true
+		correctMode = ue5.MoveModeFlying
+		peer.spawnPos = safePos
+		peer.heroVel = ue5.Vec3{}
+		peer.heroMoveMode = ue5.MoveModeFlying
+	} else if leavingHold || fellIntoVoid {
+		needCorrection = true
+		correctMode = ue5.MoveModeWalking
+		peer.spawnPos = safePos
+		peer.heroVel = ue5.Vec3{}
+		peer.heroMoveMode = ue5.MoveModeWalking
+	}
 
 	shouldBroadcast := moveCount == 1 || mv.MovementMode != prevMode || now.Sub(peer.lastMoveBroadcast) >= moveBroadcastInterval
 	var targets []struct {
 		peer *cleanPeer
 		ch   uint32
 	}
-	if shouldBroadcast {
+	if shouldBroadcast && !needCorrection {
 		peer.lastMoveBroadcast = now
 		for _, other := range s.peers {
 			if other == peer || !other.worldSpawned {
@@ -777,16 +808,22 @@ func (s *session) handleServerMovePacked(peer *cleanPeer, rpc ue5.ActorRPC) {
 	}
 	s.mu.Unlock()
 
-	if moveCount == 1 || moveCount%30 == 0 || s.broker.cfg.Observer != nil {
+	if moveCount == 1 || moveCount%30 == 0 || (needCorrection && moveCount%15 == 0) || s.broker.cfg.Observer != nil {
 		s.broker.log.Info("spicewood hero ServerMovePacked",
 			"party", s.partyID, "user", uid, "count", moveCount,
 			"ts", mv.TimeStamp, "x", mv.Location.X, "y", mv.Location.Y, "z", mv.Location.Z,
-			"yaw", mv.ControlRotation.Yaw, "mode", mv.MovementMode)
+			"ax", mv.Acceleration.X, "ay", mv.Acceleration.Y,
+			"yaw", mv.ControlRotation.Yaw, "mode", mv.MovementMode, "corr", needCorrection)
 	}
 
-	// Ack good move so client frees its SavedMoves ring buffer.
+	// Hold above Camp while World Partition collision streams in, recover from
+	// void falls, or ack good moves so the client frees its SavedMoves ring buffer.
 	if heroCh != 0 {
-		s.sendBunch(peer, ue5.BuildClientAckGoodMoveBunch(heroCh, mv.TimeStamp))
+		if needCorrection {
+			s.sendBunch(peer, ue5.BuildClientMoveResponsePackedBunch(heroCh, mv.TimeStamp, false, safePos, ue5.Vec3{}, correctMode))
+		} else {
+			s.sendBunch(peer, ue5.BuildClientAckGoodMoveBunch(heroCh, mv.TimeStamp))
+		}
 	}
 
 	// Replicate movement to other party members' simulated proxy channels.
@@ -881,6 +918,12 @@ func (s *session) handlePlayerControllerRPC(peer *cleanPeer, rpc ue5.ActorRPC) {
 		s.broker.log.Debug("ue5 pc rpc ServerUpdateLevelVisibility", "party", s.partyID, "paramBits", rpc.ParamBits)
 
 	case ue5.RPCServerUpdateMultipleLevelsVis:
+		s.mu.Lock()
+		if !peer.levelsVisSeen {
+			peer.levelsVisSeen = true
+			peer.levelsVisAt = time.Now()
+		}
+		s.mu.Unlock()
 		if s.broker.cfg.Observer != nil {
 			s.broker.log.Info("ue5 pc rpc ServerUpdateMultipleLevelsVisibility",
 				"party", s.partyID, "paramBits", rpc.ParamBits,
