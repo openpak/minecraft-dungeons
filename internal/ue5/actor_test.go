@@ -836,14 +836,15 @@ func TestInventoryManagerDynamicSubobjectWithCustomDelta(t *testing.T) {
 	invRepData, invRepBits := invRep.Finish()
 
 	delta, deltaBits := BuildInventoryReplicatedItemsDeltaPayload(1, []InventorySlotEntry{{
-		SlotTag: "SW.ItemSlot.Equipment.MeleeWeapon",
+		SlotTag:      "SW.ItemSlot.Equipment.MeleeWeapon",
+		AllowedTypes: []string{"SW.Item.Property.MeleeWeapon"},
 		Items: []InventoryEntry{{
 			ItemData: ItemData{
 				TypeTag:        "SW.Item.Sword",
 				SessionUID:     1001,
 				OwningPlayerID: 1,
 				RarityTag:      "SW.Rarity.Common",
-				ItemPower:      1,
+				ItemPower:      12,
 				Level:          1,
 			},
 			StackCount:   1,
@@ -856,6 +857,10 @@ func TestInventoryManagerDynamicSubobjectWithCustomDelta(t *testing.T) {
 	}, 10, 27, invRepData, invRepBits, FieldInventoryReplicatedItems, InventoryMaxNetFieldIndex, delta, deltaBits)
 	if !b.Reliable || !b.HasPackageMapExports || b.ChIndex != 7 || b.DataBits <= 0 {
 		t.Fatalf("unexpected inventory bunch: %+v", b)
+	}
+	fb := BuildDynamicSubobjectFieldBunch(7, 13, nil, 10, 27, FieldInventoryReplicatedItems, InventoryMaxNetFieldIndex, delta, deltaBits)
+	if !fb.Reliable || fb.HasPackageMapExports || fb.ChIndex != 7 || fb.ChSequence != 13 || fb.DataBits <= 0 {
+		t.Fatalf("unexpected dynamic subobject field bunch: %+v", fb)
 	}
 	r := NewBitReader(delta, deltaBits)
 	supportsDelta, _ := r.ReadBit()

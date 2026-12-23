@@ -132,8 +132,11 @@ const (
 	// UInventoryManagerComponent FClassNetCache indices (verified from 0x93eb768 + 0x93ebaa0:
 	// UActorComponent 0..1 + 4 CPF_Net props 2..5 + 5 Net RPCs 6..10 = 11 total NetFields;
 	// ReadFieldHeaderAndPayload at 0x2b24d80 passes GetMaxIndex() + 1 = 12).
-	InventoryMaxNetFieldIndex     uint32 = 12
-	FieldInventoryReplicatedItems uint32 = 2 // FSlotEntryContainerReplicated CustomDelta
+	InventoryMaxNetFieldIndex              uint32 = 12
+	FieldInventoryReplicatedItems          uint32 = 2  // FSlotEntryContainerReplicated CustomDelta
+	RPCInventoryServerMarkCategoryAsViewed uint32 = 8  // UInventoryManagerComponent::Server_MarkCategoryAsViewed(FGameplayTag)
+	RPCInventoryServerTryDisenchantItem    uint32 = 9  // UInventoryManagerComponent::Server_TryDisenchantItem(FItemUID)
+	RPCInventoryServerTrySalvageItems      uint32 = 10 // UInventoryManagerComponent::Server_TrySalvageItems(TArray<FItemUID>)
 
 	// GameplayTagContainer size bits from DefaultGameplayTags.ini: NumBitsForContainerSize=6.
 	GameplayTagContainerSizeBits = 6
@@ -1202,8 +1205,9 @@ func WriteInventoryEntry(w *BitWriter, e InventoryEntry) {
 // InventorySlotEntry models one FSlotEntry inside
 // UInventoryManagerComponent::ReplicatedItems (0x93e8e50).
 type InventorySlotEntry struct {
-	SlotTag string // e.g. "SW.ItemSlot.Equipment.MeleeWeapon"
-	Items   []InventoryEntry
+	SlotTag      string   // e.g. "SW.ItemSlot.Equipment.MeleeWeapon"
+	AllowedTypes []string // e.g. ["SW.Item.Property.MeleeWeapon"]
+	Items        []InventoryEntry
 }
 
 // BuildInventoryReplicatedItemsDeltaPayload encodes an FFastArraySerializer
@@ -1221,17 +1225,43 @@ func BuildInventoryReplicatedItemsDeltaPayload(arrayRepKey int32, slots []Invent
 	w.WriteInt32(0)
 	w.WriteInt32(int32(len(slots)))
 	for i, sl := range slots {
-		w.WriteInt32(int32(i + 1))        // ElementID (ReplicationID)
-		w.WriteGameplayTag(sl.SlotTag)    // [0] TypeTag (FGameplayTag)
-		w.WriteGameplayTagContainer(nil)  // [1] AllowedTypes (FGameplayTagContainer, empty)
-		w.WriteBit(0)                     // [2] PrivateSlot (bool)
-		w.WriteBit(0)                     // [3] bDisabledByLevelRequirement (bool)
-		w.WriteUint16(uint16(len(sl.Items))) // [5] ItemInventoryEntries (TArray<FInventoryEntry>, 0x30ee5b0)
+		w.WriteInt32(int32(i + 1))                    // ElementID (ReplicationID)
+		w.WriteGameplayTag(sl.SlotTag)                // [0] TypeTag (FGameplayTag)
+		w.WriteGameplayTagContainer(sl.AllowedTypes)  // [1] AllowedTypes (FGameplayTagContainer)
+		w.WriteBit(0)                                 // [2] PrivateSlot (bool)
+		w.WriteBit(0)                                 // [3] bDisabledByLevelRequirement (bool)
+		w.WriteUint16(uint16(len(sl.Items)))          // [5] ItemInventoryEntries (TArray<FInventoryEntry>, 0x30ee5b0)
 		for _, ent := range sl.Items {
 			WriteInventoryEntry(w, ent)
 		}
 	}
 	return w.Bytes(), w.NumBits()
+}
+
+// BuildDynamicSubobjectFieldBunch sends a single bHasRepLayout=0 CustomDelta
+// property or RPC block targeting an already-spawned dynamic subobject
+// (Outer = Channel Actor, e.g. UInventoryManagerComponent::ReplicatedItems).
+func BuildDynamicSubobjectFieldBunch(chIndex, chSeq uint32, exports []NetGUIDExport, dynGUID, classGUID uint64, fieldNetIndex, maxFieldNetIndex uint32, deltaPayload []byte, deltaBits int) *Bunch {
+	blk := NewBitWriter(64 + deltaBits)
+	blk.WriteInt(fieldNetIndex, maxFieldNetIndex)
+	blk.WriteIntPacked(uint32(deltaBits))
+	writePayloadBits(blk, deltaPayload, deltaBits)
+
+	w := NewBitWriter(256 + blk.NumBits())
+	hasExports := len(exports) > 0
+	if hasExports {
+		WriteNetGUIDExports(w, exports)
+	}
+	WriteDynamicSubobjectContentBlock(w, false, dynGUID, classGUID, true, 0, blk.Bytes(), blk.NumBits())
+	return &Bunch{
+		Reliable:             true,
+		ChIndex:              chIndex,
+		HasPackageMapExports: hasExports,
+		ChSequence:           chSeq,
+		ChName:               "Actor",
+		Data:                 w.Bytes(),
+		DataBits:             w.NumBits(),
+	}
 }
 
 // BuildDynamicSubobjectWithCustomDeltaBunch creates a dynamic subobject

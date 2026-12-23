@@ -133,21 +133,23 @@ func defaultHeroAbilities(heroGUID uint64) []ue5.GameplayAbilitySpec {
 	}
 }
 
-// defaultHeroEquipment returns starter equipped gear for
-// UInventoryManagerComponent::ReplicatedItems using verified DT_ItemDefinition*
-// TypeTags, SW.Rarity.Common, and DT_InventoryDefinition equipment slots.
+// defaultHeroEquipment returns starter equipped gear and inventory bag items
+// for UInventoryManagerComponent::ReplicatedItems using verified
+// DT_ItemDefinition* TypeTags, AllowedTypes, SW.Rarity.Common, and
+// DT_InventoryDefinition slot tags.
 func defaultHeroEquipment(playerID int32, slotIdx int) []ue5.InventorySlotEntry {
 	baseUID := uint64(1000 + slotIdx*100)
-	mkSlot := func(slotTag, itemTag string, uidOff uint64) ue5.InventorySlotEntry {
+	mkEquipSlot := func(slotTag, allowedType, itemTag string, uidOff uint64) ue5.InventorySlotEntry {
 		return ue5.InventorySlotEntry{
-			SlotTag: slotTag,
+			SlotTag:      slotTag,
+			AllowedTypes: []string{allowedType},
 			Items: []ue5.InventoryEntry{{
 				ItemData: ue5.ItemData{
 					TypeTag:        itemTag,
 					SessionUID:     baseUID + uidOff,
 					OwningPlayerID: playerID,
 					RarityTag:      "SW.Rarity.Common",
-					ItemPower:      1,
+					ItemPower:      12,
 					Level:          1,
 				},
 				StackCount:   1,
@@ -155,13 +157,32 @@ func defaultHeroEquipment(playerID int32, slotIdx int) []ue5.InventorySlotEntry 
 			}},
 		}
 	}
+	mkBagSlot := func(slotTag, allowedType, itemTag string, uidOff uint64) ue5.InventorySlotEntry {
+		return ue5.InventorySlotEntry{
+			SlotTag:      slotTag,
+			AllowedTypes: []string{allowedType},
+			Items: []ue5.InventoryEntry{{
+				ItemData: ue5.ItemData{
+					TypeTag:        itemTag,
+					SessionUID:     baseUID + uidOff,
+					OwningPlayerID: playerID,
+					RarityTag:      "SW.Rarity.Common",
+					ItemPower:      12,
+					Level:          1,
+				},
+				StackCount: 1,
+			}},
+		}
+	}
 	return []ue5.InventorySlotEntry{
-		mkSlot("SW.ItemSlot.Equipment.MeleeWeapon", "SW.Item.Sword", 1),
-		mkSlot("SW.ItemSlot.Equipment.RangedWeapon", "SW.Item.Bow", 2),
-		mkSlot("SW.ItemSlot.Equipment.Armor.Chest", "SW.Item.ScampChest", 3),
-		mkSlot("SW.ItemSlot.Equipment.Artifact.Slot0", "SW.Item.Artifact.RallyingHorn", 4),
-		mkSlot("SW.ItemSlot.Equipment.Artifact.Slot1", "SW.Item.Artifact.TotemOfRegeneration", 5),
-		mkSlot("SW.ItemSlot.Equipment.Artifact.Slot2", "SW.Item.Artifact.SoulHarvester", 6),
+		mkEquipSlot("SW.ItemSlot.Equipment.MeleeWeapon", "SW.Item.Property.MeleeWeapon", "SW.Item.Sword", 1),
+		mkEquipSlot("SW.ItemSlot.Equipment.RangedWeapon", "SW.Item.Property.RangedWeapon", "SW.Item.Bow", 2),
+		mkEquipSlot("SW.ItemSlot.Equipment.Armor.Chest", "SW.Item.Property.Armor.Chest", "SW.Item.ScampChest", 3),
+		mkEquipSlot("SW.ItemSlot.Equipment.Artifact.Slot0", "SW.Item.Property.Artifact", "SW.Item.Artifact.RallyingHorn", 4),
+		mkEquipSlot("SW.ItemSlot.Equipment.Artifact.Slot1", "SW.Item.Property.Artifact", "SW.Item.Artifact.TotemOfRegeneration", 5),
+		mkEquipSlot("SW.ItemSlot.Equipment.Artifact.Slot2", "SW.Item.Property.Artifact", "SW.Item.Artifact.SoulHarvester", 6),
+		mkBagSlot("SW.ItemSlot.Inventory.MeleeWeapon", "SW.Item.Property.MeleeWeapon", "SW.Item.Axe", 7),
+		mkBagSlot("SW.ItemSlot.Inventory.RangedWeapon", "SW.Item.Property.RangedWeapon", "SW.Item.Crossbow", 8),
 	}
 }
 
@@ -468,9 +489,10 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	s.sendBunch(peer, ue5.BuildSubobjectFieldBunch(heroCh, allocSeq(heroCh), nil, heroASCGUID, ue5.FieldASCActivatableAbilities, ue5.ASCMaxNetFieldIndex, abDelta, abDeltaBits))
 
 	// Build & send 9: Export UInventoryManagerComponent class NetGUID in a
-	// standalone export bunch, then spawn ServerComponent
-	// UInventoryManagerComponent and replicate starter equipped gear
-	// (Sword, Bow, Scamp Chest, 3 Artifacts).
+	// standalone export bunch, spawn ServerComponent UInventoryManagerComponent
+	// in its own small non-partial bunch so RegisterComponent/BeginPlay run
+	// cleanly, then replicate starter equipped gear + bag items in a separate
+	// CustomDelta bunch.
 	if len(heroInvExports) > 0 {
 		s.sendBunch(peer, ue5.BuildNetGUIDExportBunch(heroCh, allocSeq(heroCh), heroInvExports))
 	}
@@ -478,8 +500,9 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	invRep.WriteBool(ue5.RepComponentIsActive, true)
 	invRep.WriteBool(ue5.RepComponentReplicates, true)
 	invRepData, invRepBits := invRep.Finish()
+	s.sendBunch(peer, ue5.BuildDynamicSubobjectBunch(heroCh, allocSeq(heroCh), nil, heroInvGUID, guidClassInventoryManager, invRepData, invRepBits, 0, nil, 0))
 	invDelta, invDeltaBits := ue5.BuildInventoryReplicatedItemsDeltaPayload(1, defaultHeroEquipment(playerID, slot))
-	s.sendBunch(peer, ue5.BuildDynamicSubobjectWithCustomDeltaBunch(heroCh, allocSeq(heroCh), nil, heroInvGUID, guidClassInventoryManager, invRepData, invRepBits, ue5.FieldInventoryReplicatedItems, ue5.InventoryMaxNetFieldIndex, invDelta, invDeltaBits))
+	s.sendBunch(peer, ue5.BuildDynamicSubobjectFieldBunch(heroCh, allocSeq(heroCh), nil, heroInvGUID, guidClassInventoryManager, ue5.FieldInventoryReplicatedItems, ue5.InventoryMaxNetFieldIndex, invDelta, invDeltaBits))
 
 	// Fallback timer: normally ServerAcknowledgePossession triggers dismissal
 	// immediately once the client finishes streaming Overworld sublevels (up to
@@ -715,7 +738,11 @@ func (s *session) pulseInputUnlock(peer *cleanPeer) {
 		s.mu.Unlock()
 		return
 	}
+	heroGUID := peer.heroGUID
 	ascGUID := peer.heroASCGUID
+	invGUID := peer.heroInvGUID
+	playerID := peer.playerID
+	slotIdx := peer.slotIdx
 	addSeq := peer.nextChSeqLocked(heroCh)
 	uid := peer.primaryUserID
 	s.mu.Unlock()
@@ -748,8 +775,23 @@ func (s *session) pulseInputUnlock(peer *cleanPeer) {
 		clearData, clearBits := clearRep.Finish()
 		s.sendBunch(peer, ue5.BuildSubobjectUpdateBunch(ch, clearSeq, nil, ascGUID, clearData, clearBits))
 
-		s.broker.log.Info("spicewood post-transition input unlock pulse completed (EnableAllInput)",
-			"party", s.partyID, "user", uid, "heroCh", ch, "ascGUID", ascGUID)
+		// Re-sync ActivatableAbilities and UInventoryManagerComponent::ReplicatedItems
+		// now that BeginPlay and SWUI UIF_Store have finished binding their
+		// OnInventoryChanged / GameplayMessageRouter listeners.
+		s.mu.Lock()
+		abSeq := peer.nextChSeqLocked(ch)
+		s.mu.Unlock()
+		abDelta, abDeltaBits := ue5.BuildActivatableAbilitiesDeltaPayload(2, defaultHeroAbilities(heroGUID))
+		s.sendBunch(peer, ue5.BuildSubobjectFieldBunch(ch, abSeq, nil, ascGUID, ue5.FieldASCActivatableAbilities, ue5.ASCMaxNetFieldIndex, abDelta, abDeltaBits))
+
+		s.mu.Lock()
+		invSeq := peer.nextChSeqLocked(ch)
+		s.mu.Unlock()
+		invDelta, invDeltaBits := ue5.BuildInventoryReplicatedItemsDeltaPayload(2, defaultHeroEquipment(playerID, slotIdx))
+		s.sendBunch(peer, ue5.BuildDynamicSubobjectFieldBunch(ch, invSeq, nil, invGUID, guidClassInventoryManager, ue5.FieldInventoryReplicatedItems, ue5.InventoryMaxNetFieldIndex, invDelta, invDeltaBits))
+
+		s.broker.log.Info("spicewood post-transition input unlock + inventory/abilities re-sync completed",
+			"party", s.partyID, "user", uid, "heroCh", ch, "ascGUID", ascGUID, "invGUID", invGUID)
 	})
 }
 
@@ -975,8 +1017,39 @@ func (s *session) handleServerMovePacked(peer *cleanPeer, rpc ue5.ActorRPC) {
 func (s *session) handleHeroSubobjectRPC(peer *cleanPeer, blk ue5.ActorContentBlock) {
 	s.mu.Lock()
 	ascGUID := peer.heroASCGUID
+	invGUID := peer.heroInvGUID
 	heroCh := peer.actorChByGUID[peer.heroGUID]
 	s.mu.Unlock()
+
+	if invGUID != 0 && blk.SubobjectGUID == invGUID {
+		rpc, err := ue5.ParseActorRPC(blk, ue5.InventoryMaxNetFieldIndex)
+		if err != nil {
+			if s.allowHeroDiagLog(peer) {
+				s.broker.log.Info("ue5 inventory rpc parse error",
+					"party", s.partyID, "subGUID", blk.SubobjectGUID,
+					"payloadBits", blk.PayloadBits, "hex", hexPreview(blk.Payload), "err", err)
+			}
+			return
+		}
+		switch rpc.FieldNetIndex {
+		case ue5.RPCInventoryServerMarkCategoryAsViewed:
+			s.broker.log.Debug("spicewood inventory rpc Server_MarkCategoryAsViewed",
+				"party", s.partyID, "paramBits", rpc.ParamBits)
+		case ue5.RPCInventoryServerTryDisenchantItem:
+			s.broker.log.Info("spicewood inventory rpc Server_TryDisenchantItem",
+				"party", s.partyID, "paramBits", rpc.ParamBits)
+		case ue5.RPCInventoryServerTrySalvageItems:
+			s.broker.log.Debug("spicewood inventory rpc Server_TrySalvageItems",
+				"party", s.partyID, "paramBits", rpc.ParamBits)
+		default:
+			if s.allowHeroDiagLog(peer) {
+				s.broker.log.Info("ue5 inventory rpc c2s",
+					"party", s.partyID, "fieldIdx", rpc.FieldNetIndex,
+					"paramBits", rpc.ParamBits, "hex", hexPreview(rpc.ParamPayload))
+			}
+		}
+		return
+	}
 
 	if blk.SubobjectGUID == ascGUID || blk.SubobjectPath == "AbilitySystem" {
 		rpc, err := ue5.ParseActorRPC(blk, ue5.ASCMaxNetFieldIndex)
