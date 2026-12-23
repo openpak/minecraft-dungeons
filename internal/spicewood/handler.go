@@ -265,7 +265,34 @@ func (h *Handler) dispatch(w http.ResponseWriter, r *http.Request, path, lower s
 			writeSpicewoodError(w, http.StatusUnauthorized, "UNAUTHORIZED", "invalid websocket token")
 			return
 		}
-		h.WS.ServeClientWS(w, r, id)
+		h.WS.ServeClientWS(w, r, id, func() {
+			if h.Parties == nil {
+				return
+			}
+			var charID string
+			var loadout []LoadoutEntry
+			if h.Store != nil {
+				if chars, err := h.Store.ListCharacters(r.Context(), id.AccountID); err == nil {
+					for _, c := range chars {
+						if c.Type == "ONLINE" && c.IsPrimary {
+							charID = c.ID
+							loadout = c.Loadout
+							break
+						}
+					}
+					if charID == "" {
+						for _, c := range chars {
+							if c.Type == "ONLINE" {
+								charID = c.ID
+								loadout = c.Loadout
+								break
+							}
+						}
+					}
+				}
+			}
+			h.Parties.EnsurePartyOnConnect(id, charID, loadout)
+		})
 		return
 	case lower == "/websocket/server":
 		if !h.verifyS2S(r) {

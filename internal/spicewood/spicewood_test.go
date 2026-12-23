@@ -280,6 +280,18 @@ func TestSpicewoodFullFlowLoginCosmeticsCharactersSASPartiesAndErase(t *testing.
 	if connEvt["type"] != "system" || connEvt["event"] != "connected" || connEvt["connectionId"] == "" {
 		t.Fatalf("unexpected ws connected frame: %v", connEvt)
 	}
+	// Backend automatically creates the player's party and pushes Party/PartyCreated on connect.
+	autoPartyEvt := readWSFrame(t, wsConn, wsBR)
+	if autoPartyEvt["type"] != "message" || autoPartyEvt["data"].(map[string]any)["topic"] != "Party" || autoPartyEvt["data"].(map[string]any)["event"] != "PartyCreated" {
+		t.Fatalf("expected auto Party/PartyCreated push on connect, got %v", autoPartyEvt)
+	}
+	var autoBody map[string]any
+	if err := json.Unmarshal([]byte(autoPartyEvt["data"].(map[string]any)["body"].(string)), &autoBody); err != nil {
+		t.Fatalf("unmarshal auto PartyCreated body: %v", err)
+	}
+	if _, ok := autoBody["updatePartyMemberIds"].([]any); !ok {
+		t.Fatalf("expected updatePartyMemberIds in PartyCreated body, got %v", autoBody)
+	}
 
 	st, party := doJSON(t, "POST", ts.URL+"/spicewood/parties/", tokAlice, map[string]any{
 		"partyType":        "FRIENDS",

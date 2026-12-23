@@ -49,8 +49,9 @@ func randHex(n int) string {
 }
 
 // ServeClientWS upgrades a client connection on /websocket/client speaking
-// json.reliable.webpubsub.azure.v1.
-func (h *WSHub) ServeClientWS(w http.ResponseWriter, r *http.Request, id *Identity) {
+// json.reliable.webpubsub.azure.v1. If onConnected is non-nil, it is invoked
+// right after the Azure Web PubSub system/connected frame is written.
+func (h *WSHub) ServeClientWS(w http.ResponseWriter, r *http.Request, id *Identity, onConnected func()) {
 	conn, err := ws.Accept(w, r, azureWebPubSubProto)
 	if err != nil {
 		if h.Log != nil {
@@ -97,6 +98,9 @@ func (h *WSHub) ServeClientWS(w http.ResponseWriter, r *http.Request, id *Identi
 	})
 	if err := conn.WriteText(connected); err != nil {
 		return
+	}
+	if onConnected != nil {
+		onConnected()
 	}
 
 	stop := make(chan struct{})
@@ -229,7 +233,11 @@ func (h *WSHub) Push(accountID, category, eventType string, payload any) {
 		}
 		b, err := json.Marshal(env)
 		if err == nil {
-			_ = cl.conn.WriteText(b)
+			if err := cl.conn.WriteText(b); err != nil && h.Log != nil {
+				h.Log.Warn("spicewood ws push failed", "profile", cl.profileID, "topic", category, "event", eventType, "err", err)
+			} else if h.Log != nil {
+				h.Log.Info("spicewood ws tx", "profile", cl.profileID, "topic", category, "event", eventType, "seq", seq, "len", len(b))
+			}
 		}
 	}
 }

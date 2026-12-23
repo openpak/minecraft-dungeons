@@ -41,6 +41,7 @@ type MemberCharacterData struct {
 
 // PartyMember is one slot in a Spicewood party (up to 4 members including couch co-op guests).
 type PartyMember struct {
+	Type           string              `json:"@c"`
 	ID             string              `json:"id"`
 	AccountID      string              `json:"-"`
 	UserID         string              `json:"userId"`
@@ -185,8 +186,16 @@ func cloneParty(p *Party) *Party {
 	cp.PartyMembers = make([]*PartyMember, len(p.PartyMembers))
 	for i, m := range p.PartyMembers {
 		mc := *m
-		mc.CharacterData.Loadout = append([]LoadoutEntry(nil), m.CharacterData.Loadout...)
-		mc.OwnedDLCs = append([]string(nil), m.OwnedDLCs...)
+		if m.CharacterData.Loadout == nil {
+			mc.CharacterData.Loadout = []LoadoutEntry{}
+		} else {
+			mc.CharacterData.Loadout = append([]LoadoutEntry{}, m.CharacterData.Loadout...)
+		}
+		if m.OwnedDLCs == nil {
+			mc.OwnedDLCs = []string{}
+		} else {
+			mc.OwnedDLCs = append([]string{}, m.OwnedDLCs...)
+		}
 		cp.PartyMembers[i] = &mc
 	}
 	cp.SessionData = make(map[string]string, len(p.SessionData))
@@ -210,6 +219,19 @@ func (pm *PartyManager) broadcastLocked(p *Party, category, eventType string, pa
 	}
 }
 
+func partyEventPayload(p *Party, updatedIDs ...string) map[string]any {
+	ids := make([]string, 0, len(updatedIDs))
+	for _, id := range updatedIDs {
+		if id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return map[string]any{
+		"updatePartyMemberIds": ids,
+		"party":                p,
+	}
+}
+
 func makeMember(id *Identity, charID string, loadout []LoadoutEntry, pos int) *PartyMember {
 	if loadout == nil {
 		loadout = []LoadoutEntry{}
@@ -223,13 +245,14 @@ func makeMember(id *Identity, charID string, loadout []LoadoutEntry, pos int) *P
 		platUser = id.AccountID
 	}
 	return &PartyMember{
+		Type:      "Player",
 		ID:        id.ProfileID,
 		AccountID: id.AccountID,
 		UserID:    id.ProfileID,
 		ProfileID: id.ProfileID,
 		CharacterData: MemberCharacterData{
 			CharacterID: charID,
-			Loadout:     append([]LoadoutEntry(nil), loadout...),
+			Loadout:     append([]LoadoutEntry{}, loadout...),
 		},
 		Position:       pos,
 		Platform:       plat,
@@ -277,8 +300,43 @@ func (pm *PartyManager) CreateParty(id *Identity, partyType string, crossPlay bo
 	pm.byAccount[id.AccountID] = p.ID
 
 	snap := cloneParty(p)
-	pm.broadcastLocked(p, "Party", "PartyCreated", map[string]any{"party": snap}, "")
+	pm.broadcastLocked(p, "Party", "PartyCreated", partyEventPayload(snap, id.ProfileID), "")
 	return snap
+}
+
+// EnsurePartyOnConnect creates or rejoins a party for id when its client
+// WebSocket connects and pushes Party:PartyCreated (or Party:PartyRejoined)
+// so UCreatePartyState completes without an explicit POST /spicewood/parties/.
+func (pm *PartyManager) EnsurePartyOnConnect(id *Identity, charID string, loadout []LoadoutEntry) *Party {
+	pm.mu.Lock()
+	pid := pm.byAccount[id.AccountID]
+	if pid != "" {
+		if p := pm.parties[pid]; p != nil {
+			for _, m := range p.PartyMembers {
+				if m.AccountID == id.AccountID && !m.IsGuest {
+					if charID != "" && m.CharacterData.CharacterID == "" {
+						m.CharacterData.CharacterID = charID
+					}
+					if len(loadout) > 0 && len(m.CharacterData.Loadout) == 0 {
+						m.CharacterData.Loadout = append([]LoadoutEntry{}, loadout...)
+					}
+					m.Status = "CONNECTED"
+				}
+			}
+			snap := cloneParty(p)
+			ev := "PartyRejoined"
+			if len(p.PartyMembers) == 1 {
+				ev = "PartyCreated"
+			}
+			pm.mu.Unlock()
+			if pm.ws != nil {
+				pm.ws.Push(id.AccountID, "Party", ev, partyEventPayload(snap, id.ProfileID))
+			}
+			return snap
+		}
+	}
+	pm.mu.Unlock()
+	return pm.CreateParty(id, "FRIENDS", true, charID, loadout)
 }
 
 func normalizePartyType(t string) string {
@@ -354,9 +412,14 @@ func (pm *PartyManager) joinLocked(id *Identity, partyID, charID string, loadout
 
 	snap := cloneParty(p)
 	if pm.ws != nil {
-		pm.ws.Push(id.AccountID, "Party", "SelfJoined", map[string]any{"party": snap, "joinMethod": method})
+		pl := partyEventPayload(snap, member.ID)
+		pl["joinMethod"] = method
+		pm.ws.Push(id.AccountID, "Party", "SelfJoined", pl)
 	}
-	pm.broadcastLocked(p, "Party", "PlayerJoined", map[string]any{"party": snap, "member": member, "joinMethod": method}, id.AccountID)
+	plOther := partyEventPayload(snap, member.ID)
+	plOther["member"] = member
+	plOther["joinMethod"] = method
+	pm.broadcastLocked(p, "Party", "PlayerJoined", plOther, id.AccountID)
 	return snap, ""
 }
 
@@ -388,7 +451,9 @@ func (pm *PartyManager) UpdatePartyType(id *Identity, partyID, newType string) (
 	p.Version++
 	p.UpdatedAt = time.Now().UTC()
 	snap := cloneParty(p)
-	pm.broadcastLocked(p, "Party", "TypeUpdated", map[string]any{"party": snap, "newPartyType": p.Type}, "")
+	pl := partyEventPayload(snap)
+	pl["newPartyType"] = p.Type
+	pm.broadcastLocked(p, "Party", "TypeUpdated", pl, "")
 	return snap, ""
 }
 
@@ -411,7 +476,9 @@ func (pm *PartyManager) UpdateMember(id *Identity, partyID, charID string, loado
 			p.Version++
 			p.UpdatedAt = time.Now().UTC()
 			snap := cloneParty(p)
-			pm.broadcastLocked(p, "Party", "MemberUpdated", map[string]any{"party": snap, "member": m}, "")
+			pl := partyEventPayload(snap, m.ID)
+			pl["member"] = m
+			pm.broadcastLocked(p, "Party", "MemberUpdated", pl, "")
 			return snap, ""
 		}
 	}
@@ -434,13 +501,14 @@ func (pm *PartyManager) AddGuest(id *Identity, partyID, guestPlatformUserID, cha
 		guestPlatformUserID = gid
 	}
 	guest := &PartyMember{
+		Type:           "Guest",
 		ID:             gid,
 		AccountID:      id.AccountID,
 		UserID:         gid,
 		ProfileID:      gid,
 		HostID:         id.ProfileID,
 		IsGuest:        true,
-		CharacterData:  MemberCharacterData{CharacterID: charID, Loadout: append([]LoadoutEntry(nil), loadout...)},
+		CharacterData:  MemberCharacterData{CharacterID: charID, Loadout: append([]LoadoutEntry{}, loadout...)},
 		Position:       nextPartyPosition(p),
 		Platform:       "SWITCH",
 		PlatformID:     "SWITCH",
@@ -456,7 +524,9 @@ func (pm *PartyManager) AddGuest(id *Identity, partyID, guestPlatformUserID, cha
 	p.Version++
 	p.UpdatedAt = time.Now().UTC()
 	snap := cloneParty(p)
-	pm.broadcastLocked(p, "Party", "GuestAdded", map[string]any{"party": snap, "member": guest}, "")
+	pl := partyEventPayload(snap, guest.ID)
+	pl["member"] = guest
+	pm.broadcastLocked(p, "Party", "GuestAdded", pl, "")
 	return snap, ""
 }
 
@@ -519,9 +589,13 @@ func (pm *PartyManager) LeaveMember(id *Identity, partyID, memberID string) (*Pa
 	if removed.IsGuest {
 		ev = "GuestLeave"
 	}
-	pm.broadcastLocked(p, "Party", ev, map[string]any{"party": snap, "memberId": removed.ID}, "")
+	pl := partyEventPayload(snap, removed.ID)
+	pl["memberId"] = removed.ID
+	pm.broadcastLocked(p, "Party", ev, pl, "")
 	if ownerChanged {
-		pm.broadcastLocked(p, "Party", "OwnerUpdated", map[string]any{"party": snap, "ownerId": p.OwnerID}, "")
+		plOwner := partyEventPayload(snap, p.OwnerID)
+		plOwner["ownerId"] = p.OwnerID
+		pm.broadcastLocked(p, "Party", "OwnerUpdated", plOwner, "")
 	}
 	return snap, ""
 }
@@ -561,7 +635,9 @@ func (pm *PartyManager) KickMember(id *Identity, partyID, memberID string) (*Par
 	if pm.ws != nil && !kicked.IsGuest {
 		pm.ws.Push(kicked.AccountID, "Party", "SelfKicked", map[string]any{"partyId": p.ID})
 	}
-	pm.broadcastLocked(p, "Party", "PlayerKicked", map[string]any{"party": snap, "memberId": kicked.ID}, "")
+	pl := partyEventPayload(snap, kicked.ID)
+	pl["memberId"] = kicked.ID
+	pm.broadcastLocked(p, "Party", "PlayerKicked", pl, "")
 	return snap, ""
 }
 
@@ -585,7 +661,9 @@ func (pm *PartyManager) PromoteOwner(id *Identity, partyID, memberID string) (*P
 			p.Version++
 			p.UpdatedAt = time.Now().UTC()
 			snap := cloneParty(p)
-			pm.broadcastLocked(p, "Party", "OwnerUpdated", map[string]any{"party": snap, "ownerId": p.OwnerID}, "")
+			pl := partyEventPayload(snap, p.OwnerID)
+			pl["ownerId"] = p.OwnerID
+			pm.broadcastLocked(p, "Party", "OwnerUpdated", pl, "")
 			return snap, ""
 		}
 	}
@@ -778,10 +856,9 @@ func (pm *PartyManager) AttachServer(partyID string, gs GameSessionInfo) (*Party
 	p.Version++
 	p.UpdatedAt = time.Now().UTC()
 	snap := cloneParty(p)
-	pm.broadcastLocked(p, "Party", "ServerReady", map[string]any{
-		"party":      snap,
-		"gameServer": snap.GameSession,
-	}, "")
+	pl := partyEventPayload(snap)
+	pl["gameServer"] = snap.GameSession
+	pm.broadcastLocked(p, "Party", "ServerReady", pl, "")
 	return snap, ""
 }
 
@@ -840,10 +917,9 @@ func (pm *PartyManager) RequestGameSession(id *Identity, partyID string, regions
 	p.Version++
 	p.UpdatedAt = time.Now().UTC()
 	snap := cloneParty(p)
-	pm.broadcastLocked(p, "Party", "ServerReady", map[string]any{
-		"party":      snap,
-		"gameServer": snap.GameSession,
-	}, "")
+	pl := partyEventPayload(snap)
+	pl["gameServer"] = snap.GameSession
+	pm.broadcastLocked(p, "Party", "ServerReady", pl, "")
 	return snap, ""
 }
 
