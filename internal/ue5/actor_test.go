@@ -788,22 +788,23 @@ func TestActivatableAbilitiesAndASCActivationRPC(t *testing.T) {
 		t.Fatalf("unexpected subobject field bunch: %+v", b)
 	}
 	r := NewBitReader(delta, deltaBits)
-	internalAck, _ := r.ReadBit()
+	supportsDelta, _ := r.ReadBit()
 	repKey, _ := r.ReadInt32()
 	baseKey, _ := r.ReadInt32()
 	numDel, _ := r.ReadInt32()
 	numChg, _ := r.ReadInt32()
 	elemID, _ := r.ReadInt32()
-	if internalAck != 0 || repKey != 1 || baseKey != -1 || numDel != 0 || numChg != 1 || elemID != 1 {
-		t.Fatalf("FastArray header mismatch: ack=%d rep=%d base=%d del=%d chg=%d id=%d", internalAck, repKey, baseKey, numDel, numChg, elemID)
+	if supportsDelta != 1 || repKey != 1 || baseKey != -1 || numDel != 0 || numChg != 1 || elemID != 1 {
+		t.Fatalf("FastArray header mismatch: supportsDelta=%d rep=%d base=%d del=%d chg=%d id=%d", supportsDelta, repKey, baseKey, numDel, numChg, elemID)
 	}
-	hasData, _ := r.ReadBit()
-	h1, _ := r.ReadIntPacked()
-	v1, _ := r.ReadInt32()
-	h2, _ := r.ReadIntPacked()
-	v2, _ := r.ReadIntPacked64()
-	if hasData != 1 || h1 != 1 || v1 != 1 || h2 != 2 || v2 != 31 {
-		t.Fatalf("AbilitySpec leading fields mismatch: hasData=%d h1=%d v1=%d h2=%d v2=%d", hasData, h1, v1, h2, v2)
+	// Path B (NetSerializeStruct 0x2b32e10 -> 0x30e55a0): flat sequential fields.
+	gotHandle, _ := r.ReadInt32()
+	gotAbility, _ := r.ReadIntPacked64()
+	gotLevel, _ := r.ReadInt32()
+	gotInputID, _ := r.ReadInt32()
+	gotSource, _ := r.ReadIntPacked64()
+	if gotHandle != 1 || gotAbility != 31 || gotLevel != 1 || gotInputID != -1 || gotSource != 8 {
+		t.Fatalf("AbilitySpec flat fields mismatch: h=%d ab=%d lvl=%d in=%d src=%d", gotHandle, gotAbility, gotLevel, gotInputID, gotSource)
 	}
 
 	// 2. ServerTryActivateAbility -> ClientActivateAbilitySucceed round-trip.
