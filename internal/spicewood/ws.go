@@ -51,7 +51,7 @@ func randHex(n int) string {
 // ServeClientWS upgrades a client connection on /websocket/client speaking
 // json.reliable.webpubsub.azure.v1. If onConnected is non-nil, it is invoked
 // right after the Azure Web PubSub system/connected frame is written.
-func (h *WSHub) ServeClientWS(w http.ResponseWriter, r *http.Request, id *Identity, onConnected func()) {
+func (h *WSHub) ServeClientWS(w http.ResponseWriter, r *http.Request, id *Identity, reconnTok string, onConnected func()) {
 	conn, err := ws.Accept(w, r, azureWebPubSubProto)
 	if err != nil {
 		if h.Log != nil {
@@ -62,11 +62,14 @@ func (h *WSHub) ServeClientWS(w http.ResponseWriter, r *http.Request, id *Identi
 	if h.Log != nil {
 		h.Log.Info("spicewood ws accepted", "profile", id.ProfileID, "proto", conn.Protocol, "req_proto", r.Header.Get("Sec-WebSocket-Protocol"))
 	}
+	if reconnTok == "" {
+		reconnTok = randHex(16)
+	}
 	cl := &wsClient{
 		accountID: id.AccountID,
 		profileID: id.ProfileID,
 		connID:    randHex(12),
-		reconnTok: randHex(16),
+		reconnTok: reconnTok,
 		conn:      conn,
 	}
 	h.mu.Lock()

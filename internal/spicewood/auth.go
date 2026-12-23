@@ -30,6 +30,7 @@ const (
 type Identity struct {
 	AccountID   string `json:"sub"`
 	ProfileID   string `json:"pid"`
+	Namespace   string `json:"ns,omitempty"`
 	PlayFabID   string `json:"pfid,omitempty"`
 	BaasUserID  string `json:"baas,omitempty"`
 	XUID        string `json:"xuid,omitempty"`
@@ -201,6 +202,9 @@ func (s *TokenSigner) Sign(id Identity, ttl time.Duration) (string, error) {
 	id.Exp = time.Now().UTC().Add(ttl).Unix()
 	if id.ProfileID == "" && id.AccountID != "" {
 		id.ProfileID = profileIDFor(id.AccountID)
+	}
+	if id.Namespace == "" {
+		id.Namespace = "spicewood"
 	}
 	hdr := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
 	payloadBytes, err := json.Marshal(id)

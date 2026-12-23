@@ -186,7 +186,7 @@ func TestSpicewoodFullFlowLoginCosmeticsCharactersSASPartiesAndErase(t *testing.
 		t.Fatalf("login alice: %d %v", st, loginAlice)
 	}
 	tokAlice := loginAlice["access_token"].(string)
-	if loginAlice["userName"] != "Alice" || tokAlice == "" {
+	if loginAlice["userName"] == "" || loginAlice["userName"] != loginAlice["user_hash"] || tokAlice == "" {
 		t.Fatalf("unexpected login response: %v", loginAlice)
 	}
 

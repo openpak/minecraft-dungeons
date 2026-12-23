@@ -180,6 +180,9 @@ func (h *Handler) authenticate(r *http.Request) (*Identity, error) {
 		tok = r.URL.Query().Get("token")
 	}
 	if tok == "" {
+		tok = r.URL.Query().Get("awps_reconnection_token")
+	}
+	if tok == "" {
 		return nil, errors.New("missing authorization")
 	}
 	return h.Signer.Verify(tok)
@@ -261,11 +264,12 @@ func (h *Handler) dispatch(w http.ResponseWriter, r *http.Request, path, lower s
 	case lower == "/websocket/client":
 		id, err := h.authenticate(r)
 		if err != nil {
-			h.log().Warn("spicewood ws auth failed", "err", err, "has_token_q", r.URL.Query().Get("token") != "", "has_auth_hdr", r.Header.Get("Authorization") != "")
+			h.log().Warn("spicewood ws auth failed", "err", err, "has_token_q", r.URL.Query().Get("token") != "", "has_reconn_q", r.URL.Query().Get("awps_reconnection_token") != "", "has_auth_hdr", r.Header.Get("Authorization") != "")
 			writeSpicewoodError(w, http.StatusUnauthorized, "UNAUTHORIZED", "invalid websocket token")
 			return
 		}
-		h.WS.ServeClientWS(w, r, id, func() {
+		reconnTok, _ := h.Signer.Sign(*id, tokenTTL)
+		h.WS.ServeClientWS(w, r, id, reconnTok, func() {
 			if h.Parties == nil {
 				return
 			}
@@ -465,7 +469,10 @@ func (h *Handler) handleLoginPlayFab(w http.ResponseWriter, r *http.Request) {
 
 	entitlements := h.resolvePremiumInventory(r.Context(), id)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"userName":     id.DisplayName,
+		// Switch v1.2.2.0 (0x4193db4 + 0x52def70) uses userName as the local
+		// FUniqueNetIdString("SPICEWOOD") matched against Party.ownerId and
+		// PartyMember.userId, so it must carry ProfileID (same as user_hash).
+		"userName":     id.ProfileID,
 		"access_token": jwtStr,
 		"expires_in":   int(tokenTTL.Seconds()),
 		"user_hash":    id.ProfileID,
