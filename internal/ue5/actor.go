@@ -80,8 +80,22 @@ const (
 	RepASCOwnerActor               uint32 = 6
 	RepASCAvatarActor              uint32 = 7
 	RepASCMinimalReplicationTags   uint32 = 14
+	RepASCSpawnedAttributes        uint32 = 15
 	RepASCReplicatedLooseTags      uint32 = 16
 	RepASCReplicatedPredictionKeys uint32 = 17
+
+	// ATR_Movement (/Script/SpicewoodGAS.ATR_Movement, inherits USWAttributeSet -> UAttributeSet
+	// with 0 parent CPF_Net props; 18 FGameplayAttributeData fields sorted by offset 0x88..0x198,
+	// each expanding into 2 float32 handles: BaseValue, CurrentValue -> handles 1..36).
+	RepATRMovementSpeedBase        uint32 = 1
+	RepATRMovementSpeedMultBase    uint32 = 3
+	RepATRMovementFrictionBase     uint32 = 5
+	RepATRMovementFrictionMultBase uint32 = 7
+	RepATRMovementRotationBase     uint32 = 9
+	RepATRMovementRotationMultBase uint32 = 11
+	RepATRMovementGravityBase      uint32 = 13
+	RepATRGravityScaleBase         uint32 = 15
+	RepATRAirControlBase           uint32 = 17
 
 	// MinimalReplicationTagCountBits from DefaultGame.ini:99 (Switch v1.2.2.0).
 	MinimalReplicationTagCountBits = 10
@@ -98,6 +112,7 @@ const (
 	RPCServerSetSpectatorLocation          uint32 = 80 // APlayerController::ServerSetSpectatorLocation
 	RPCServerShortTimeout                  uint32 = 82 // APlayerController::ServerShortTimeout
 	RPCServerUpdateCamera                  uint32 = 86 // APlayerController::ServerUpdateCamera
+	RPCServerUpdateLevelVisibility         uint32 = 87 // APlayerController::ServerUpdateLevelVisibility
 	RPCServerUpdateMultipleLevelsVis       uint32 = 88  // APlayerController::ServerUpdateMultipleLevelsVisibility
 	RPCServerSetNetConnectionSpeed         uint32 = 107 // AGameplayPlayerController::ServerSetNetConnectionSpeed(int32)
 
@@ -429,6 +444,32 @@ func WriteSubobjectContentBlock(w *BitWriter, hasRepLayout bool, subobjectGUID u
 	writePayloadBits(w, payload, payloadBits)
 }
 
+// WriteDynamicSubobjectContentBlock writes one server->client UActorChannel
+// content block header and payload for a dynamically created subobject (such as
+// ATR_Movement) matching UActorChannel::WriteContentBlockHeader at 0x2b23f8c:
+// bHasRepLayout, bIsActor=0, SubObjectGUID, bStablyNamed=0, bDeleteSubObject=0,
+// SubObjectClassGUID, bOuterIsActor (plus OuterGUID if 0), PayloadBits, Payload.
+func WriteDynamicSubobjectContentBlock(w *BitWriter, hasRepLayout bool, subobjectGUID, classGUID uint64, outerIsActor bool, outerGUID uint64, payload []byte, payloadBits int) {
+	if hasRepLayout {
+		w.WriteBit(1)
+	} else {
+		w.WriteBit(0)
+	}
+	w.WriteBit(0) // bIsActor = 0
+	w.WriteIntPacked64(subobjectGUID)
+	w.WriteBit(0) // bStablyNamed = 0
+	w.WriteBit(0) // bDeleteSubObject = 0
+	w.WriteIntPacked64(classGUID)
+	if outerIsActor {
+		w.WriteBit(1) // bOuterIsActor = 1 (Outer = Channel Actor)
+	} else {
+		w.WriteBit(0)
+		w.WriteIntPacked64(outerGUID)
+	}
+	w.WriteIntPacked(uint32(payloadBits))
+	writePayloadBits(w, payload, payloadBits)
+}
+
 func writePayloadBits(w *BitWriter, payload []byte, payloadBits int) {
 	fullBytes := payloadBits / 8
 	remBits := payloadBits % 8
@@ -630,6 +671,27 @@ func (rw *RepWriter) WriteRole(handle uint32, role uint8) {
 func (rw *RepWriter) WriteObjectGUID(handle uint32, guid uint64) {
 	rw.w.WriteIntPacked(handle)
 	rw.w.WriteIntPacked64(guid)
+}
+
+// WriteObjectArray writes a UE 5.6 REPCMD_DynamicArray of UObject* GUIDs
+// (verified against FRepLayout::SendProperties_r at 0x30e6570: packed handle,
+// uint16 ArrayNum, then 1-based element index + IntPacked64 GUID, terminated
+// by packed 0).
+func (rw *RepWriter) WriteObjectArray(handle uint32, guids []uint64) {
+	rw.w.WriteIntPacked(handle)
+	rw.w.WriteUint16(uint16(len(guids)))
+	for i, g := range guids {
+		rw.w.WriteIntPacked(uint32(i + 1))
+		rw.w.WriteIntPacked64(g)
+	}
+	rw.w.WriteIntPacked(0)
+}
+
+// WriteGameplayAttributeData writes both BaseValue (baseHandle) and
+// CurrentValue (baseHandle+1) of an FGameplayAttributeData struct (0x8e3fb68).
+func (rw *RepWriter) WriteGameplayAttributeData(baseHandle uint32, baseVal, curVal float32) {
+	rw.WriteFloat32(baseHandle, baseVal)
+	rw.WriteFloat32(baseHandle+1, curVal)
 }
 
 func (rw *RepWriter) WriteUint8(handle uint32, v uint8) {
@@ -966,6 +1028,31 @@ func BuildSubobjectUpdateBunch(chIndex, chSeq uint32, exports []NetGUIDExport, s
 		WriteNetGUIDExports(w, exports)
 	}
 	WriteSubobjectContentBlock(w, true, subobjectGUID, true, repData, repBits)
+	return &Bunch{
+		Reliable:             true,
+		ChIndex:              chIndex,
+		HasPackageMapExports: hasExports,
+		ChSequence:           chSeq,
+		ChName:               "Actor",
+		Data:                 w.Bytes(),
+		DataBits:             w.NumBits(),
+	}
+}
+
+// BuildDynamicSubobjectBunch assembles a reliable ActorChannel RepLayout bunch
+// that creates or updates a dynamically spawned subobject (Outer = Channel Actor)
+// and optionally appends a second stably-named subobject update block (e.g.
+// registering ATR_Movement in AbilitySystem.SpawnedAttributes in the same bunch).
+func BuildDynamicSubobjectBunch(chIndex, chSeq uint32, exports []NetGUIDExport, dynGUID, classGUID uint64, dynData []byte, dynBits int, followGUID uint64, followData []byte, followBits int) *Bunch {
+	w := NewBitWriter(384 + dynBits + followBits)
+	hasExports := len(exports) > 0
+	if hasExports {
+		WriteNetGUIDExports(w, exports)
+	}
+	WriteDynamicSubobjectContentBlock(w, true, dynGUID, classGUID, true, 0, dynData, dynBits)
+	if followGUID != 0 && followBits > 0 {
+		WriteSubobjectContentBlock(w, true, followGUID, true, followData, followBits)
+	}
 	return &Bunch{
 		Reliable:             true,
 		ChIndex:              chIndex,

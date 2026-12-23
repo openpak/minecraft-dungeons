@@ -20,6 +20,7 @@ const (
 	guidCDOPCBP                 uint64 = 17
 	guidPkgHeroBP               uint64 = 19
 	guidCDOHeroBP               uint64 = 21
+	guidClassATRMovement        uint64 = 23
 
 	// Dynamic even NetGUID for the shared session GameState.
 	guidGameState uint64 = 2
@@ -67,6 +68,7 @@ var staticNetGUIDDefs = map[uint64]ue5.NetGUIDExport{
 	guidCDOPCBP:                 {GUID: guidCDOPCBP, OuterGUID: guidPkgPCBP, Path: "Default__BP_GameplayPlayerController_C"},
 	guidPkgHeroBP:               {GUID: guidPkgHeroBP, OuterGUID: 0, Path: "/Game/Actors/Characters/Player/BP_PlayerCharacter"},
 	guidCDOHeroBP:               {GUID: guidCDOHeroBP, OuterGUID: guidPkgHeroBP, Path: "Default__BP_PlayerCharacter_C"},
+	guidClassATRMovement:        {GUID: guidClassATRMovement, OuterGUID: guidPkgSpicewoodGAS, Path: "ATR_Movement"},
 }
 
 // collectExportsLocked returns any static NetGUID exports from want (preserving
@@ -179,9 +181,10 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	s.nextSlot++
 	peer.slotIdx = slot
 	peer.playerID = int32(slot + 1)
-	peer.playerStateGUID = uint64(4 + slot*6)
-	peer.controllerGUID = uint64(6 + slot*6)
-	peer.heroGUID = uint64(8 + slot*6)
+	peer.playerStateGUID = uint64(4 + slot*8)
+	peer.controllerGUID = uint64(6 + slot*8)
+	peer.heroGUID = uint64(8 + slot*8)
+	peer.heroMoveAttrGUID = uint64(10 + slot*8)
 	// Odd static NetGUID for BP_PlayerCharacter_C's stably-named default subobject
 	// "AbilitySystem" (USWAbilitySystemComponent, created in ADungeonsBaseCharacter 0x542a3a0).
 	peer.heroASCGUID = uint64(101 + slot*2)
@@ -232,13 +235,15 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	pcPossessSeq := peer.nextChSeqLocked(pcCh)
 	// 6. ClientRestart(heroGUID) RPC on PC to exit NAME_Spectating and bind Hero camera/input.
 	pcRestartSeq := peer.nextChSeqLocked(pcCh)
-	// 7. Export stably-named subobject "AbilitySystem" on Hero and initialize Owner/Avatar.
+	// 7. Spawn ATR_Movement subobject on Hero and initialize AbilitySystem (Owner/Avatar/SpawnedAttributes).
 	heroASCSeq := peer.nextChSeqLocked(heroCh)
+	atrExports := peer.collectExportsLocked(guidClassATRMovement)
 
 	psGUID := peer.playerStateGUID
 	pcGUID := peer.controllerGUID
 	heroGUID := peer.heroGUID
 	heroASCGUID := peer.heroASCGUID
+	heroMoveAttrGUID := peer.heroMoveAttrGUID
 	playerID := peer.playerID
 	uid := peer.primaryUserID
 	name := peer.displayName
@@ -320,17 +325,40 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	// Build & send 6: APlayerController::ClientRestart(heroGUID) RPC
 	s.sendBunch(peer, ue5.BuildClientRestartBunch(pcCh, pcRestartSeq, heroGUID))
 
-	// Build & send 7: Bind BP_PlayerCharacter_C.AbilitySystem subobject OwnerActor & AvatarActor
-	ascExports := []ue5.NetGUIDExport{{
+	// Build & send 7: Spawn dynamic ATR_Movement subobject on Hero (Outer=Hero)
+	// and bind BP_PlayerCharacter_C.AbilitySystem OwnerActor, AvatarActor, and
+	// SpawnedAttributes = [heroMoveAttrGUID]. UDungeonsCharacterMovementComponent
+	// (0x54fc5fc / 0x54fc72c) derives MaxWalkSpeed, GroundFriction, and RotationRate
+	// directly from ATR_Movement; without it MaxWalkSpeed == 0 and Hero cannot walk.
+	// Seed slightly offset values (+0.1%) so the post-possession canonical update
+	// is guaranteed to trigger every OnRep_Movement* delegate even under REPNOTIFY_OnChanged.
+	atrInit := ue5.NewRepWriter()
+	atrInit.WriteGameplayAttributeData(ue5.RepATRMovementSpeedBase, 701.0, 701.0)
+	atrInit.WriteGameplayAttributeData(ue5.RepATRMovementSpeedMultBase, 1.001, 1.001)
+	atrInit.WriteGameplayAttributeData(ue5.RepATRMovementFrictionBase, 1.001, 1.001)
+	atrInit.WriteGameplayAttributeData(ue5.RepATRMovementFrictionMultBase, 1.001, 1.001)
+	atrInit.WriteGameplayAttributeData(ue5.RepATRMovementRotationBase, 1.001, 1.001)
+	atrInit.WriteGameplayAttributeData(ue5.RepATRMovementRotationMultBase, 1.001, 1.001)
+	atrInit.WriteGameplayAttributeData(ue5.RepATRMovementGravityBase, 1.201, 1.201)
+	atrInit.WriteGameplayAttributeData(ue5.RepATRGravityScaleBase, 1.001, 1.001)
+	atrInit.WriteGameplayAttributeData(ue5.RepATRAirControlBase, 0.201, 0.201)
+	atrData, atrBits := atrInit.Finish()
+
+	ascExports := append(atrExports, ue5.NetGUIDExport{
 		GUID:      heroASCGUID,
 		OuterGUID: heroGUID,
 		Path:      "AbilitySystem",
-	}}
+	})
 	ascInit := ue5.NewRepWriter()
 	ascInit.WriteObjectGUID(ue5.RepASCOwnerActor, heroGUID)
 	ascInit.WriteObjectGUID(ue5.RepASCAvatarActor, heroGUID)
+	ascInit.WriteObjectArray(ue5.RepASCSpawnedAttributes, []uint64{heroMoveAttrGUID})
 	ascData, ascBits := ascInit.Finish()
-	s.sendBunch(peer, ue5.BuildSubobjectUpdateBunch(heroCh, heroASCSeq, ascExports, heroASCGUID, ascData, ascBits))
+	s.sendBunch(peer, ue5.BuildDynamicSubobjectBunch(
+		heroCh, heroASCSeq, ascExports,
+		heroMoveAttrGUID, guidClassATRMovement, atrData, atrBits,
+		heroASCGUID, ascData, ascBits,
+	))
 
 	// Fallback timer: normally ServerAcknowledgePossession triggers dismissal
 	// immediately once the client finishes streaming Overworld sublevels (up to
@@ -500,6 +528,7 @@ func (s *session) triggerTransitionDismiss(peer *cleanPeer, afterPossess bool) {
 		return
 	}
 	ascGUID := peer.heroASCGUID
+	moveAttrGUID := peer.heroMoveAttrGUID
 	addSeq := peer.nextChSeqLocked(heroCh)
 	uid := peer.primaryUserID
 	s.mu.Unlock()
@@ -520,8 +549,10 @@ func (s *session) triggerTransitionDismiss(peer *cleanPeer, afterPossess bool) {
 		"party", s.partyID, "user", uid, "heroCh", heroCh, "ascGUID", ascGUID, "afterPossess", afterPossess)
 
 	// Step 2: 300ms later, clear SW.State.TransitionScreenRequested and
-	// SW.State.Movement.Immovable (keeping SW.State.Life.Alive active) to fire
-	// WorldTransitionEnd AND SW.StateTree.Event.EnableAllInput on PC->InputStateMachine.
+	// SW.State.Movement.Immovable (keeping SW.State.Life.Alive active) AND push
+	// canonical ATR_Movement attribute values (700.0 / 1.0 / 1.2) so every
+	// OnRep_Movement* delegate refreshes UDungeonsCharacterMovementComponent
+	// MaxWalkSpeed, GroundFriction, RotationRate, and GravityScale after BeginPlay.
 	time.AfterFunc(300*time.Millisecond, func() {
 		select {
 		case <-s.stopCh:
@@ -537,13 +568,29 @@ func (s *session) triggerTransitionDismiss(peer *cleanPeer, afterPossess bool) {
 		clearSeq := peer.nextChSeqLocked(ch)
 		s.mu.Unlock()
 
+		atrCanon := ue5.NewRepWriter()
+		atrCanon.WriteGameplayAttributeData(ue5.RepATRMovementSpeedBase, 700.0, 700.0)
+		atrCanon.WriteGameplayAttributeData(ue5.RepATRMovementSpeedMultBase, 1.0, 1.0)
+		atrCanon.WriteGameplayAttributeData(ue5.RepATRMovementFrictionBase, 1.0, 1.0)
+		atrCanon.WriteGameplayAttributeData(ue5.RepATRMovementFrictionMultBase, 1.0, 1.0)
+		atrCanon.WriteGameplayAttributeData(ue5.RepATRMovementRotationBase, 1.0, 1.0)
+		atrCanon.WriteGameplayAttributeData(ue5.RepATRMovementRotationMultBase, 1.0, 1.0)
+		atrCanon.WriteGameplayAttributeData(ue5.RepATRMovementGravityBase, 1.2, 1.2)
+		atrCanon.WriteGameplayAttributeData(ue5.RepATRGravityScaleBase, 1.0, 1.0)
+		atrCanon.WriteGameplayAttributeData(ue5.RepATRAirControlBase, 0.2, 0.2)
+		atrCanonData, atrCanonBits := atrCanon.Finish()
+
 		clearRep := ue5.NewRepWriter()
 		clearRep.WriteMinimalReplicationTagCountMap(ue5.RepASCReplicatedLooseTags, []string{tagLifeAlive})
 		clearData, clearBits := clearRep.Finish()
-		s.sendBunch(peer, ue5.BuildSubobjectUpdateBunch(ch, clearSeq, nil, ascGUID, clearData, clearBits))
+		s.sendBunch(peer, ue5.BuildDynamicSubobjectBunch(
+			ch, clearSeq, nil,
+			moveAttrGUID, guidClassATRMovement, atrCanonData, atrCanonBits,
+			ascGUID, clearData, clearBits,
+		))
 
-		s.broker.log.Info("spicewood transition & immovable tags cleared (WorldTransitionEnd + EnableAllInput, Life.Alive active)",
-			"party", s.partyID, "user", uid, "heroCh", ch, "ascGUID", ascGUID, "afterPossess", afterPossess)
+		s.broker.log.Info("spicewood transition & immovable tags cleared (WorldTransitionEnd + EnableAllInput + ATR_Movement active)",
+			"party", s.partyID, "user", uid, "heroCh", ch, "ascGUID", ascGUID, "moveAttrGUID", moveAttrGUID, "afterPossess", afterPossess)
 	})
 }
 
@@ -613,6 +660,19 @@ func (s *session) allowDiagLog(peer *cleanPeer) bool {
 	return true
 }
 
+func (s *session) allowHeroDiagLog(peer *cleanPeer) bool {
+	if s.broker.cfg.Observer != nil {
+		return true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if peer.heroDiagLogs >= 25 {
+		return false
+	}
+	peer.heroDiagLogs++
+	return true
+}
+
 // handleActorBunch processes incoming client->server ActorChannel bunches
 // (e.g. ServerNotifyLoadedWorld, ServerAcknowledgePossession, ServerMovePacked).
 func (s *session) handleActorBunch(peer *cleanPeer, b *ue5.Bunch) {
@@ -648,14 +708,20 @@ func (s *session) handleActorBunch(peer *cleanPeer, b *ue5.Bunch) {
 		}
 		if actorGUID == heroGUID && !blk.HasRepLayout {
 			if blk.IsActor {
-				if rpc, rpcErr := ue5.ParseActorRPC(blk, ue5.HeroMaxNetFieldIndex); rpcErr == nil {
+				rpc, rpcErr := ue5.ParseActorRPC(blk, ue5.HeroMaxNetFieldIndex)
+				if rpcErr == nil {
 					s.handleHeroRPC(peer, rpc)
 					continue
 				}
-			} else {
-				s.handleHeroSubobjectRPC(peer, blk)
+				if s.allowHeroDiagLog(peer) {
+					s.broker.log.Info("ue5 hero rpc parse error",
+						"party", s.partyID, "ch", b.ChIndex, "reliable", b.Reliable,
+						"bits", blk.PayloadBits, "hex", hexPreview(blk.Payload), "err", rpcErr)
+				}
 				continue
 			}
+			s.handleHeroSubobjectRPC(peer, blk)
+			continue
 		}
 		if s.allowDiagLog(peer) {
 			s.broker.log.Info("ue5 actor content block c2s",
@@ -682,7 +748,7 @@ func (s *session) handleHeroRPC(peer *cleanPeer, rpc ue5.ActorRPC) {
 	case ue5.RPCHeroSetReadyToPlayInternal:
 		s.broker.log.Info("ue5 hero rpc SetReadyToPlayInternal", "party", s.partyID, "paramBits", rpc.ParamBits)
 	default:
-		if s.allowDiagLog(peer) {
+		if s.allowHeroDiagLog(peer) {
 			s.broker.log.Info("ue5 hero rpc c2s",
 				"party", s.partyID, "fieldIdx", rpc.FieldNetIndex,
 				"paramBits", rpc.ParamBits, "hex", hexPreview(rpc.ParamPayload))
@@ -693,7 +759,7 @@ func (s *session) handleHeroRPC(peer *cleanPeer, rpc ue5.ActorRPC) {
 func (s *session) handleServerMovePacked(peer *cleanPeer, rpc ue5.ActorRPC) {
 	mv, err := ue5.ParseServerMovePacked(rpc.ParamPayload, rpc.ParamBits)
 	if err != nil {
-		if s.allowDiagLog(peer) {
+		if s.allowHeroDiagLog(peer) {
 			s.broker.log.Info("ue5 hero ServerMovePacked parse error",
 				"party", s.partyID, "paramBits", rpc.ParamBits, "hex", hexPreview(rpc.ParamPayload), "err", err)
 		}
@@ -788,13 +854,13 @@ func (s *session) handleHeroSubobjectRPC(peer *cleanPeer, blk ue5.ActorContentBl
 			}
 		})
 	case "CharMoveComp":
-		if s.allowDiagLog(peer) {
+		if s.allowHeroDiagLog(peer) {
 			s.broker.log.Info("ue5 hero CharMoveComp rpc c2s",
 				"party", s.partyID, "subGUID", blk.SubobjectGUID,
 				"payloadBits", blk.PayloadBits, "hex", hexPreview(blk.Payload))
 		}
 	default:
-		if s.allowDiagLog(peer) {
+		if s.allowHeroDiagLog(peer) {
 			s.broker.log.Info("ue5 hero subobject rpc c2s",
 				"party", s.partyID, "subGUID", blk.SubobjectGUID,
 				"outerGUID", blk.SubobjectOuterGUID, "subPath", blk.SubobjectPath,
@@ -845,6 +911,9 @@ func (s *session) handlePlayerControllerRPC(peer *cleanPeer, rpc ue5.ActorRPC) {
 
 	case ue5.RPCServerUpdateCamera:
 		s.broker.log.Debug("ue5 pc rpc ServerUpdateCamera", "party", s.partyID, "paramBits", rpc.ParamBits)
+
+	case ue5.RPCServerUpdateLevelVisibility:
+		s.broker.log.Debug("ue5 pc rpc ServerUpdateLevelVisibility", "party", s.partyID, "paramBits", rpc.ParamBits)
 
 	case ue5.RPCServerUpdateMultipleLevelsVis:
 		if s.broker.cfg.Observer != nil {

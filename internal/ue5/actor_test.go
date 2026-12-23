@@ -537,3 +537,96 @@ func TestWriteRepMovementAndParseServerMovePacked(t *testing.T) {
 		t.Fatalf("ClientAckGoodMove param mismatch: has=%d ts=%v", has, math.Float32frombits(tsRaw))
 	}
 }
+
+func TestDynamicSubobjectAndATRMovementLayout(t *testing.T) {
+	atr := NewRepWriter()
+	atr.WriteGameplayAttributeData(RepATRMovementSpeedBase, 700.0, 700.0)
+	atr.WriteGameplayAttributeData(RepATRMovementSpeedMultBase, 1.0, 1.0)
+	atrData, atrBits := atr.Finish()
+
+	asc := NewRepWriter()
+	asc.WriteObjectGUID(RepASCOwnerActor, 8)
+	asc.WriteObjectArray(RepASCSpawnedAttributes, []uint64{10})
+	ascData, ascBits := asc.Finish()
+
+	b := BuildDynamicSubobjectBunch(7, 50, []NetGUIDExport{
+		{GUID: 23, OuterGUID: 3, Path: "ATR_Movement"},
+		{GUID: 101, OuterGUID: 8, Path: "AbilitySystem"},
+	}, 10, 23, atrData, atrBits, 101, ascData, ascBits)
+
+	if !b.Reliable || !b.HasPackageMapExports || b.ChIndex != 7 || b.ChSequence != 50 {
+		t.Fatalf("unexpected dynamic subobject bunch header: %+v", b)
+	}
+
+	r := NewBitReader(b.Data, b.DataBits)
+	// Skip NetGUID exports (2 entries).
+	bRepExp, _ := r.ReadBit()
+	numExp, _ := r.ReadInt32()
+	if bRepExp != 0 || numExp != 2 {
+		t.Fatalf("export header mismatch: repExp=%d num=%d", bRepExp, numExp)
+	}
+	for i := 0; i < 2; i++ {
+		_, _ = r.ReadIntPacked64()
+		_, _ = r.ReadUint8()
+		_, _ = r.ReadIntPacked64()
+		_, _ = r.ReadUint8()
+		_, _ = r.ReadFString()
+	}
+
+	// Content block 1: dynamic subobject ATR_Movement (GUID=10, Class=23, OuterIsActor=1).
+	hasRep, _ := r.ReadBit()
+	isActor, _ := r.ReadBit()
+	subGUID, _ := r.ReadIntPacked64()
+	stablyNamed, _ := r.ReadBit()
+	delSub, _ := r.ReadBit()
+	clsGUID, _ := r.ReadIntPacked64()
+	outerIsActor, _ := r.ReadBit()
+	pBits, _ := r.ReadIntPacked()
+	if hasRep != 1 || isActor != 0 || subGUID != 10 || stablyNamed != 0 || delSub != 0 || clsGUID != 23 || outerIsActor != 1 || int(pBits) != atrBits {
+		t.Fatalf("block 1 header mismatch: hasRep=%d isActor=%d sub=%d stable=%d del=%d cls=%d outerAct=%d bits=%d want=%d",
+			hasRep, isActor, subGUID, stablyNamed, delSub, clsGUID, outerIsActor, pBits, atrBits)
+	}
+	// Verify ATR_Movement RepLayout payload (MovementSpeed=700, MovementSpeedMultiplier=1).
+	chk, _ := r.ReadBit()
+	h1, _ := r.ReadIntPacked()
+	v1, _ := r.ReadUint32()
+	h2, _ := r.ReadIntPacked()
+	v2, _ := r.ReadUint32()
+	h3, _ := r.ReadIntPacked()
+	v3, _ := r.ReadUint32()
+	h4, _ := r.ReadIntPacked()
+	v4, _ := r.ReadUint32()
+	term1, _ := r.ReadIntPacked()
+	if chk != 0 || h1 != 1 || math.Float32frombits(v1) != 700.0 ||
+		h2 != 2 || math.Float32frombits(v2) != 700.0 ||
+		h3 != 3 || math.Float32frombits(v3) != 1.0 ||
+		h4 != 4 || math.Float32frombits(v4) != 1.0 || term1 != 0 {
+		t.Fatalf("ATR_Movement payload mismatch: chk=%d h=(%d,%d,%d,%d) term=%d", chk, h1, h2, h3, h4, term1)
+	}
+
+	// Content block 2: stably-named AbilitySystem (GUID=101, SpawnedAttributes=[10]).
+	hasRep2, _ := r.ReadBit()
+	isActor2, _ := r.ReadBit()
+	subGUID2, _ := r.ReadIntPacked64()
+	stablyNamed2, _ := r.ReadBit()
+	pBits2, _ := r.ReadIntPacked()
+	if hasRep2 != 1 || isActor2 != 0 || subGUID2 != 101 || stablyNamed2 != 1 || int(pBits2) != ascBits {
+		t.Fatalf("block 2 header mismatch: hasRep=%d isActor=%d sub=%d stable=%d bits=%d want=%d",
+			hasRep2, isActor2, subGUID2, stablyNamed2, pBits2, ascBits)
+	}
+	chk2, _ := r.ReadBit()
+	ho, _ := r.ReadIntPacked()
+	og, _ := r.ReadIntPacked64()
+	ha, _ := r.ReadIntPacked()
+	arrLen, _ := r.ReadUint16()
+	idx1, _ := r.ReadIntPacked()
+	el1, _ := r.ReadIntPacked64()
+	arrTerm, _ := r.ReadIntPacked()
+	term2, _ := r.ReadIntPacked()
+	if chk2 != 0 || ho != RepASCOwnerActor || og != 8 ||
+		ha != RepASCSpawnedAttributes || arrLen != 1 || idx1 != 1 || el1 != 10 ||
+		arrTerm != 0 || term2 != 0 || r.BitsLeft() != 0 {
+		t.Fatalf("AbilitySystem SpawnedAttributes mismatch: chk=%d ho=%d og=%d ha=%d len=%d idx=%d el=%d arrTerm=%d term=%d left=%d",
+			chk2, ho, og, ha, arrLen, idx1, el1, arrTerm, term2, r.BitsLeft())
+	}
+}

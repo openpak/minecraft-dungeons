@@ -439,6 +439,7 @@ type cleanPeer struct {
 	controllerGUID      uint64
 	heroGUID            uint64
 	heroASCGUID         uint64
+	heroMoveAttrGUID    uint64
 	spawnPos            ue5.Vec3
 	heroRot             ue5.Rotator
 	heroVel             ue5.Vec3
@@ -452,6 +453,7 @@ type cleanPeer struct {
 	inputUnlockedAfterPossess     bool
 	inputUnlockedAfterTransitions bool
 	diagLogs                      int
+	heroDiagLogs                  int
 	lastSeen                      time.Time
 }
 
