@@ -171,6 +171,10 @@ func buildSpicewood(ctx context.Context, log *slog.Logger) (*spicewood.Handler, 
 						log.Info("ue5 control observed", "party", o.PartyID, "mode", o.Mode, "dir", o.Direction, "msg", cm.Type.String(), "platform", opts.Platform, "tag_nodes", opts.NumGameplayTagNodes, "odt", opts.ODTCheck, "feature_check", opts.FeatureCheck, "splitscreen", opts.SplitscreenCount)
 						continue
 					}
+					if cm.Type == ue5.NMTCloseReason {
+						log.Info("ue5 control observed", "party", o.PartyID, "mode", o.Mode, "dir", o.Direction, "msg", cm.Type.String(), "reason", cm.CloseReason)
+						continue
+					}
 					log.Info("ue5 control observed", "party", o.PartyID, "mode", o.Mode, "dir", o.Direction, "msg", cm.Type.String())
 				}
 			}

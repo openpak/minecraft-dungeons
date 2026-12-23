@@ -209,8 +209,8 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 
 	// Build & send 1: SpicewoodGASGameState
 	gsRep := ue5.NewRepWriter()
-	gsRep.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
 	gsRep.WriteRole(ue5.RepActorRemoteRole, ue5.RoleSimulatedProxy)
+	gsRep.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
 	gsRep.WriteObjectGUID(ue5.RepGameStateGameModeClass, guidClassGameModeBP)
 	gsRep.WriteBool(ue5.RepGameStateReplicatedHasBegun, true)
 	gsRep.WriteFloat32(ue5.RepGameStateWorldTimeSeconds, float32(elapsed))
@@ -224,8 +224,8 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 
 	// Build & send 2: BasePlayerState
 	psRep := ue5.NewRepWriter()
-	psRep.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
 	psRep.WriteRole(ue5.RepActorRemoteRole, ue5.RoleSimulatedProxy)
+	psRep.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
 	psRep.WriteInt32(ue5.RepPlayerStatePlayerID, playerID)
 	if uid != "" {
 		psRep.WriteUniqueNetIDRepl(ue5.RepPlayerStateUniqueID, "SPICEWOOD", uid)
@@ -240,8 +240,8 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 
 	// Build & send 3: BP_GameplayPlayerController_C
 	pcRep := ue5.NewRepWriter()
-	pcRep.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
 	pcRep.WriteRole(ue5.RepActorRemoteRole, ue5.RoleAutonomousProxy)
+	pcRep.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
 	pcRep.WriteObjectGUID(ue5.RepControllerPlayerState, psGUID)
 	pcData, pcBits := pcRep.Finish()
 	s.sendBunch(peer, ue5.BuildActorOpenBunch(pcCh, pcSeq, pcExports, ue5.NewActorParams{
@@ -254,9 +254,9 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	// Build & send 4: BP_PlayerCharacter_C (Hero)
 	heroRep := ue5.NewRepWriter()
 	heroRep.WriteBool(ue5.RepActorReplicateMovement, true)
-	heroRep.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
 	heroRep.WriteRole(ue5.RepActorRemoteRole, ue5.RoleAutonomousProxy)
 	heroRep.WriteObjectGUID(ue5.RepActorOwner, pcGUID)
+	heroRep.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
 	heroRep.WriteObjectGUID(ue5.RepPawnPlayerState, psGUID)
 	heroRep.WriteObjectGUID(ue5.RepPawnController, pcGUID)
 	heroData, heroBits := heroRep.Finish()
@@ -306,8 +306,8 @@ func (s *session) replicateRemotePlayer(dst, src *cleanPeer) {
 	s.mu.Unlock()
 
 	psRep := ue5.NewRepWriter()
-	psRep.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
 	psRep.WriteRole(ue5.RepActorRemoteRole, ue5.RoleSimulatedProxy)
+	psRep.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
 	psRep.WriteInt32(ue5.RepPlayerStatePlayerID, playerID)
 	if uid != "" {
 		psRep.WriteUniqueNetIDRepl(ue5.RepPlayerStateUniqueID, "SPICEWOOD", uid)
@@ -322,8 +322,8 @@ func (s *session) replicateRemotePlayer(dst, src *cleanPeer) {
 
 	heroRep := ue5.NewRepWriter()
 	heroRep.WriteBool(ue5.RepActorReplicateMovement, true)
-	heroRep.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
 	heroRep.WriteRole(ue5.RepActorRemoteRole, ue5.RoleSimulatedProxy)
+	heroRep.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
 	heroRep.WriteObjectGUID(ue5.RepPawnPlayerState, psGUID)
 	heroData, heroBits := heroRep.Finish()
 	s.sendBunch(dst, ue5.BuildActorOpenBunch(heroCh, heroSeq, heroExports, ue5.NewActorParams{

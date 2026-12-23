@@ -26,7 +26,7 @@ const (
 	NMTDebugText           ControlMessageType = 15
 	NMTNetGUIDAssign       ControlMessageType = 16
 	NMTBeaconIntro         ControlMessageType = 22
-	NMTBeaconJoin          ControlMessageType = 23
+	NMTCloseReason         ControlMessageType = 23
 	NMTBeaconAssignGUID    ControlMessageType = 24
 	NMTBeaconNetGUIDAck    ControlMessageType = 25
 )
@@ -53,6 +53,8 @@ func (t ControlMessageType) String() string {
 		return "NMT_JoinSplit"
 	case NMTNetGUIDAssign:
 		return "NMT_NetGUIDAssign"
+	case NMTCloseReason:
+		return "NMT_CloseReason"
 	default:
 		return fmt.Sprintf("NMT_%d", uint8(t))
 	}
@@ -231,13 +233,15 @@ func EncodeJoin() ([]byte, int) {
 
 // DecodedControlMessage holds one decoded ControlChannel message.
 type DecodedControlMessage struct {
-	Type      ControlMessageType
-	Hello     *HelloMsg
-	Welcome   *WelcomeMsg
-	Challenge *ChallengeMsg
-	Netspeed  *NetspeedMsg
-	Login     *LoginMsg
-	Failure   *FailureMsg
+	Type        ControlMessageType
+	Hello       *HelloMsg
+	Welcome     *WelcomeMsg
+	Challenge   *ChallengeMsg
+	Netspeed    *NetspeedMsg
+	Login       *LoginMsg
+	Failure     *FailureMsg
+	CloseReason string
+	RawData     []byte
 }
 
 // DecodeControlMessage decodes a single NMT_* control message from a ControlChannel bunch.
@@ -247,7 +251,7 @@ func DecodeControlMessage(data []byte, dataBits int) (*DecodedControlMessage, er
 	if err != nil {
 		return nil, err
 	}
-	out := &DecodedControlMessage{Type: ControlMessageType(msgType)}
+	out := &DecodedControlMessage{Type: ControlMessageType(msgType), RawData: data}
 	switch out.Type {
 	case NMTHello:
 		le, err := r.ReadUint8()
@@ -329,6 +333,10 @@ func DecodeControlMessage(data []byte, dataBits int) (*DecodedControlMessage, er
 			RequestURL:         reqURL,
 			UniqueIDBytes:      uid,
 			OnlinePlatformName: plat,
+		}
+	case NMTCloseReason:
+		if reason, err := r.ReadFString(); err == nil {
+			out.CloseReason = reason
 		}
 	case NMTJoin, NMTJoinSplit, NMTSkip, NMTAbort:
 		// No required payload for NMT_Join.

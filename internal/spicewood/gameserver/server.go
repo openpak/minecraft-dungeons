@@ -713,6 +713,14 @@ func (s *session) handleCleanRoomPacket(addr netip.AddrPort, raw []byte) {
 			continue
 		}
 		if full.ChIndex == ue5.ChIndexControl {
+			if full.Close && full.DataBits == 0 {
+				if s.broker.cfg.Observer != nil {
+					s.broker.log.Info("ue5 control channel closed by peer", "party", s.partyID, "peer", addr, "closeReason", full.CloseReason)
+				}
+				s.sendAck(peer)
+				replied = true
+				continue
+			}
 			msg, err := ue5.DecodeControlMessage(full.Data, full.DataBits)
 			if err != nil {
 				if s.broker.cfg.Observer != nil {
