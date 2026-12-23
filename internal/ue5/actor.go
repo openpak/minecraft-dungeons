@@ -111,8 +111,9 @@ const (
 	RepASCSWAbilitySpecsOwner uint32 = 24
 
 	// USWAbilitySystemComponent FClassNetCache indices (verified from 0x8e39b80 + 0x8e39cc0 +
-	// 0x90e5560 + 0x90e55e0: 2+1+14+34+7+2 = 60 total NetFields).
-	ASCMaxNetFieldIndex uint32 = 60
+	// 0x90e5560 + 0x90e55e0: 2+1+14+34+7+2 = 60 total NetFields; UActorChannel::ReadFieldHeaderAndPayload
+	// at 0x2b24d80 calls SerializeInt(FieldNetIndex, GetMaxIndex() + 1) = 61).
+	ASCMaxNetFieldIndex uint32 = 61
 
 	FieldASCActivatableAbilities               uint32 = 7  // FGameplayAbilitySpecContainer CustomDelta
 	RPCASCClientActivateAbilityFailed          uint32 = 17 // (FGameplayAbilitySpecHandle, FPredictionKey)
@@ -128,9 +129,10 @@ const (
 	RPCASCServerTryActivateAbility             uint32 = 49 // (FGameplayAbilitySpecHandle, bool, FPredictionKey)
 	RPCASCServerTryActivateAbilityWithData     uint32 = 50 // (FGameplayAbilitySpecHandle, bool, FPredictionKey, FGameplayEventData)
 
-	// UInventoryManagerComponent FClassNetCache indices (verified from 0x93ebaa0:
-	// UActorComponent 0..1 + 4 CPF_Net props 2..5 + 5 Net RPCs 6..10 = 11 total NetFields).
-	InventoryMaxNetFieldIndex     uint32 = 11
+	// UInventoryManagerComponent FClassNetCache indices (verified from 0x93eb768 + 0x93ebaa0:
+	// UActorComponent 0..1 + 4 CPF_Net props 2..5 + 5 Net RPCs 6..10 = 11 total NetFields;
+	// ReadFieldHeaderAndPayload at 0x2b24d80 passes GetMaxIndex() + 1 = 12).
+	InventoryMaxNetFieldIndex     uint32 = 12
 	FieldInventoryReplicatedItems uint32 = 2 // FSlotEntryContainerReplicated CustomDelta
 
 	// GameplayTagContainer size bits from DefaultGameplayTags.ini: NumBitsForContainerSize=6.
@@ -738,6 +740,16 @@ func NewRepWriter() *RepWriter {
 	return &RepWriter{w: w}
 }
 
+// NewFastArrayItemRepWriter starts an FFastArraySerializer item property payload
+// matching FRepLayout::DeltaReceiveFastArray (0x30f07c0 at L_30f100c): 1-bit
+// bHasData = 1 (bDoChecksum is hardcoded to 0, never read from the bitstream),
+// followed immediately by packed (handle, value) pairs terminated by handle 0.
+func NewFastArrayItemRepWriter() *RepWriter {
+	w := NewBitWriter(256)
+	w.WriteBit(1) // bHasData = 1
+	return &RepWriter{w: w}
+}
+
 func (rw *RepWriter) WriteBool(handle uint32, v bool) {
 	rw.w.WriteIntPacked(handle)
 	if v {
@@ -933,10 +945,12 @@ type GameplayAbilitySpec struct {
 
 // BuildActivatableAbilitiesDeltaPayload encodes an FFastArraySerializer delta
 // payload for UAbilitySystemComponent::ActivatableAbilities (FieldNetIndex=7 on
-// USWAbilitySystemComponent, verified against 0x33919b0 ReadDeltaHeader and
-// 0x3aad218 NetDeltaSerialize).
+// USWAbilitySystemComponent, verified against FRepLayout::ReceiveCustomDeltaProperty
+// 0x30eaca4, FFastArraySerializer::ReadDeltaHeader 0x33919b0, and
+// FRepLayout::DeltaReceiveFastArray 0x30f07c0).
 func BuildActivatableAbilitiesDeltaPayload(arrayRepKey int32, specs []GameplayAbilitySpec) ([]byte, int) {
 	w := NewBitWriter(512 + len(specs)*256)
+	w.WriteBit(0)                   // ReceiveCustomDeltaProperty (0x30eaca4, EngineNetVer>=11): bIsInternalAck = 0
 	w.WriteInt32(arrayRepKey)       // ArrayReplicationKey
 	w.WriteInt32(-1)                // BaseReplicationKey (-1 = full initial sync)
 	w.WriteInt32(0)                 // NumDeletes
@@ -944,11 +958,11 @@ func BuildActivatableAbilitiesDeltaPayload(arrayRepKey int32, specs []GameplayAb
 	for i, sp := range specs {
 		elemID := int32(i + 1)
 		w.WriteInt32(elemID) // ReplicationID
-		item := NewRepWriter()
-		item.WriteInt32(1, sp.Handle)            // Handle.Handle
+		item := NewFastArrayItemRepWriter()
+		item.WriteInt32(1, sp.Handle)              // Handle.Handle
 		item.WriteObjectGUID(2, sp.AbilityCDOGUID) // Ability (UGameplayAbility* CDO)
-		item.WriteInt32(3, sp.Level)             // Level
-		item.WriteInt32(4, sp.InputID)           // InputID
+		item.WriteInt32(3, sp.Level)               // Level
+		item.WriteInt32(4, sp.InputID)             // InputID
 		if sp.SourceObjectGUID != 0 {
 			item.WriteObjectGUID(5, sp.SourceObjectGUID) // SourceObject
 		}
@@ -1166,16 +1180,17 @@ type InventorySlotEntry struct {
 
 // BuildInventoryReplicatedItemsDeltaPayload encodes an FFastArraySerializer
 // delta payload for UInventoryManagerComponent::ReplicatedItems (FieldNetIndex=2,
-// MaxNetFieldIndex=11, verified against 0x93e8f10 and 0x93e8e50).
+// MaxNetFieldIndex=12, verified against 0x30eaca4, 0x30f07c0, and 0x93e8e50).
 func BuildInventoryReplicatedItemsDeltaPayload(arrayRepKey int32, slots []InventorySlotEntry) ([]byte, int) {
 	w := NewBitWriter(512 + len(slots)*256)
+	w.WriteBit(0) // ReceiveCustomDeltaProperty (0x30eaca4, EngineNetVer>=11): bIsInternalAck = 0
 	w.WriteInt32(arrayRepKey)
 	w.WriteInt32(-1)
 	w.WriteInt32(0)
 	w.WriteInt32(int32(len(slots)))
 	for i, sl := range slots {
 		w.WriteInt32(int32(i + 1)) // ReplicationID
-		item := NewRepWriter()
+		item := NewFastArrayItemRepWriter()
 		item.WriteGameplayTag(1, sl.SlotTag) // TypeTag
 		// Handle 5: ItemInventoryEntries (REPCMD_DynamicArray of FInventoryEntry::NetSerialize)
 		if len(sl.Items) > 0 {

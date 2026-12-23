@@ -327,14 +327,9 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	heroSeq := peer.nextChSeqLocked(heroCh)
 	heroExports := peer.collectExportsLocked(guidPkgHeroBP, guidCDOHeroBP)
 
-	// 5. Follow-up update on PC setting Pawn = heroGUID to trigger OnRep_Pawn.
-	pcPossessSeq := peer.nextChSeqLocked(pcCh)
-	// 6. ClientRestart(heroGUID) RPC on PC to exit NAME_Spectating and bind Hero camera/input.
-	pcRestartSeq := peer.nextChSeqLocked(pcCh)
-	// 7. Export stably-named subobject "AbilitySystem" on Hero and initialize Owner/Avatar.
-	heroASCSeq := peer.nextChSeqLocked(heroCh)
-	// 8. Replicate ActivatableAbilities (CustomDelta FieldNetIndex=7) on AbilitySystem.
-	heroAbilitiesSeq := peer.nextChSeqLocked(heroCh)
+	// Collect static NetGUID exports for follow-up bunches (ChSequence numbers
+	// on pcCh and heroCh are allocated immediately before each sendBunch so
+	// multi-part SplitBunch calls never collide with subsequent ChSequences).
 	heroAbilityExports := peer.collectExportsLocked(
 		guidPkgDungeons,
 		guidCDOGAMeleeAttack, guidCDOGARangedAim, guidCDOGARangedAttack,
@@ -342,8 +337,6 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 		guidCDOGAHealthPotion, guidCDOGAInteract, guidCDOGAHeavyJumpAttack,
 		guidCDOGAArtifact,
 	)
-	// 9. Spawn dynamic subobject InventoryManagerComponent + starter equipped gear.
-	heroInvSeq := peer.nextChSeqLocked(heroCh)
 	heroInvExports := peer.collectExportsLocked(guidPkgInventorySystem, guidClassInventoryManager)
 
 	psGUID := peer.playerStateGUID
@@ -356,6 +349,13 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	name := peer.displayName
 	pos := peer.spawnPos
 	s.mu.Unlock()
+
+	allocSeq := func(ch uint32) uint32 {
+		s.mu.Lock()
+		seq := peer.nextChSeqLocked(ch)
+		s.mu.Unlock()
+		return seq
+	}
 
 	// Build & send 1: SpicewoodGASGameState
 	gsRep := ue5.NewRepWriter()
@@ -432,10 +432,10 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	possessRep := ue5.NewRepWriter()
 	possessRep.WriteObjectGUID(ue5.RepControllerPawn, heroGUID)
 	possessData, possessBits := possessRep.Finish()
-	s.sendBunch(peer, ue5.BuildActorUpdateBunch(pcCh, pcPossessSeq, nil, possessData, possessBits))
+	s.sendBunch(peer, ue5.BuildActorUpdateBunch(pcCh, allocSeq(pcCh), nil, possessData, possessBits))
 
 	// Build & send 6: APlayerController::ClientRestart(heroGUID) RPC
-	s.sendBunch(peer, ue5.BuildClientRestartBunch(pcCh, pcRestartSeq, heroGUID))
+	s.sendBunch(peer, ue5.BuildClientRestartBunch(pcCh, allocSeq(pcCh), heroGUID))
 
 	// Build & send 7: Bind BP_AlexCharacter_C.AbilitySystem subobject OwnerActor &
 	// AvatarActor and seed SW.State.Life.Alive so BeginPlay / IsAllowedToPerformAction
@@ -454,12 +454,12 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	ascInit.WriteMinimalReplicationTagCountMap(ue5.RepASCReplicatedLooseTags, []string{tagLifeAlive})
 	ascInit.WriteBool(ue5.RepASCHasSpawned, true)
 	ascData, ascBits := ascInit.Finish()
-	s.sendBunch(peer, ue5.BuildSubobjectUpdateBunch(heroCh, heroASCSeq, ascExports, heroASCGUID, ascData, ascBits))
+	s.sendBunch(peer, ue5.BuildSubobjectUpdateBunch(heroCh, allocSeq(heroCh), ascExports, heroASCGUID, ascData, ascBits))
 
 	// Build & send 8: Replicate core GameplayAbilities via ActivatableAbilities
 	// CustomDelta (FieldNetIndex=7 on USWAbilitySystemComponent).
 	abDelta, abDeltaBits := ue5.BuildActivatableAbilitiesDeltaPayload(1, defaultHeroAbilities(heroGUID))
-	s.sendBunch(peer, ue5.BuildSubobjectFieldBunch(heroCh, heroAbilitiesSeq, heroAbilityExports, heroASCGUID, ue5.FieldASCActivatableAbilities, ue5.ASCMaxNetFieldIndex, abDelta, abDeltaBits))
+	s.sendBunch(peer, ue5.BuildSubobjectFieldBunch(heroCh, allocSeq(heroCh), heroAbilityExports, heroASCGUID, ue5.FieldASCActivatableAbilities, ue5.ASCMaxNetFieldIndex, abDelta, abDeltaBits))
 
 	// Build & send 9: Spawn ServerComponent UInventoryManagerComponent and
 	// replicate starter equipped gear (Sword, Bow, Scamp Chest, 3 Artifacts).
@@ -468,7 +468,7 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	invRep.WriteBool(ue5.RepComponentReplicates, true)
 	invRepData, invRepBits := invRep.Finish()
 	invDelta, invDeltaBits := ue5.BuildInventoryReplicatedItemsDeltaPayload(1, defaultHeroEquipment(playerID, slot))
-	s.sendBunch(peer, ue5.BuildDynamicSubobjectWithCustomDeltaBunch(heroCh, heroInvSeq, heroInvExports, heroInvGUID, guidClassInventoryManager, invRepData, invRepBits, ue5.FieldInventoryReplicatedItems, ue5.InventoryMaxNetFieldIndex, invDelta, invDeltaBits))
+	s.sendBunch(peer, ue5.BuildDynamicSubobjectWithCustomDeltaBunch(heroCh, allocSeq(heroCh), heroInvExports, heroInvGUID, guidClassInventoryManager, invRepData, invRepBits, ue5.FieldInventoryReplicatedItems, ue5.InventoryMaxNetFieldIndex, invDelta, invDeltaBits))
 
 	// Fallback timer: normally ServerAcknowledgePossession triggers dismissal
 	// immediately once the client finishes streaming Overworld sublevels (up to

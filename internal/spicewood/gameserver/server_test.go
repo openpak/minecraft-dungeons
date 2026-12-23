@@ -485,6 +485,7 @@ func TestCleanRoomMultiplayerReplication(t *testing.T) {
 	cAlice, _, _ := joinPeer("prof-alice", "char-alice")
 	gotClientRestart := false
 	aliceOwnCh := map[uint32]bool{}
+	aliceLastChSeq := map[uint32]uint32{}
 	for i := 0; i < 32; i++ {
 		_ = cAlice.SetReadDeadline(time.Now().Add(250 * time.Millisecond))
 		buf := make([]byte, 2048)
@@ -496,11 +497,21 @@ func TestCleanRoomMultiplayerReplication(t *testing.T) {
 		if err != nil || len(bunches) != 1 {
 			t.Fatalf("alice initial actor %d: bunches=%d err=%v", i, len(bunches), err)
 		}
-		if bunches[0].Open {
-			aliceOwnCh[bunches[0].ChIndex] = true
+		b := bunches[0]
+		if b.Reliable {
+			if prev, ok := aliceLastChSeq[b.ChIndex]; ok {
+				want := (prev + 1) % ue5.MaxChSequence
+				if b.ChSequence != want {
+					t.Fatalf("alice ch=%d ChSequence collision/gap: prev=%d got=%d want=%d (partial=%v)", b.ChIndex, prev, b.ChSequence, want, b.Partial)
+				}
+			}
+			aliceLastChSeq[b.ChIndex] = b.ChSequence
 		}
-		if bunches[0].ChIndex == 6 && !bunches[0].Open {
-			if blks, berr := ue5.ParseActorContentBlocks(bunches[0].Data, bunches[0].DataBits, bunches[0].HasPackageMapExports); berr == nil {
+		if b.Open {
+			aliceOwnCh[b.ChIndex] = true
+		}
+		if b.ChIndex == 6 && !b.Open {
+			if blks, berr := ue5.ParseActorContentBlocks(b.Data, b.DataBits, b.HasPackageMapExports); berr == nil {
 				for _, blk := range blks {
 					if !blk.HasRepLayout && blk.IsActor {
 						if rpc, rerr := ue5.ParseActorRPC(blk, ue5.PCMaxNetFieldIndex); rerr == nil && rpc.FieldNetIndex == ue5.RPCClientRestart {
