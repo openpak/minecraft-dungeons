@@ -323,6 +323,13 @@ func (pm *PartyManager) EnsurePartyOnConnect(id *Identity, charID string, loadou
 					m.Status = "CONNECTED"
 				}
 			}
+			// A solo player establishing a fresh client WebSocket is on the main
+			// menu; clear any stale GameSession left over from an earlier run so
+			// PartyCreated does not lock the client into SessionState=InProgress.
+			if len(p.PartyMembers) == 1 && p.GameSession != nil {
+				p.GameSession = nil
+				delete(pm.attachedServers, p.ID)
+			}
 			snap := cloneParty(p)
 			ev := "PartyRejoined"
 			if len(p.PartyMembers) == 1 {
@@ -816,6 +823,19 @@ func (pm *PartyManager) ReleaseHostRelay(id *Identity, partyID string) string {
 		alloc.ReleaseParty(partyID)
 	}
 	return ""
+}
+
+// ClearGameSession detaches any expired or released game server from partyID
+// so subsequent reconnects or PLAY clicks allocate a fresh session cleanly.
+func (pm *PartyManager) ClearGameSession(partyID string) {
+	pm.mu.Lock()
+	defer pm.mu.Unlock()
+	delete(pm.attachedServers, partyID)
+	if p := pm.parties[partyID]; p != nil && p.GameSession != nil {
+		p.GameSession = nil
+		p.Version++
+		p.UpdatedAt = time.Now().UTC()
+	}
 }
 
 // RegisterDedicatedServer registers a standby dedicated UE5 Spicewood server

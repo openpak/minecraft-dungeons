@@ -327,3 +327,46 @@ func TestListenRelayForwardsBetweenHostAndMultipleGuestsWithObserver(t *testing.
 		t.Fatalf("expected passive observer to decode >=2 UE5 handshakes, got %d", gotHS)
 	}
 }
+
+func TestSessionReleaseClearsPartyGameSession(t *testing.T) {
+	pm := spicewood.NewPartyManager(nil, "", "WestEurope")
+	b := NewBroker(Config{
+		BindIP:            "127.0.0.1",
+		PublicIP:          "127.0.0.1",
+		DefaultRegion:     "WestEurope",
+		IdleTimeout:       150 * time.Millisecond,
+		PartyLookup:       pm.GetParty,
+		OnSessionReleased: pm.ClearGameSession,
+	})
+	defer b.Close()
+	pm.SetAllocator(b)
+
+	owner := &spicewood.Identity{AccountID: "acct-1", ProfileID: "prof-1", DisplayName: "Owner", Platform: "SWITCH"}
+	p := pm.CreateParty(owner, "FRIENDS", true, "char-1", nil)
+	snap, code := pm.RequestGameSession(owner, p.ID, []string{"WestEurope"})
+	if code != "" || snap == nil || snap.GameSession == nil {
+		t.Fatalf("RequestGameSession failed: code=%q snap=%v", code, snap)
+	}
+
+	// Wait for idle timeout to fire ReleaseParty -> OnSessionReleased -> ClearGameSession.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if cur := pm.GetParty(p.ID); cur != nil && cur.GameSession == nil {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if cur := pm.GetParty(p.ID); cur == nil || cur.GameSession != nil {
+		t.Fatalf("expected idle release to clear party.GameSession, got %+v", cur)
+	}
+
+	// Solo reconnect must also clear any stale GameSession attached to the party.
+	snap2, code := pm.RequestGameSession(owner, p.ID, []string{"WestEurope"})
+	if code != "" || snap2 == nil || snap2.GameSession == nil {
+		t.Fatalf("second RequestGameSession failed: code=%q", code)
+	}
+	reconn := pm.EnsurePartyOnConnect(owner, "char-1", nil)
+	if reconn == nil || reconn.GameSession != nil {
+		t.Fatalf("expected solo EnsurePartyOnConnect to clear stale GameSession, got %+v", reconn)
+	}
+}

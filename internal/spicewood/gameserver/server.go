@@ -94,6 +94,9 @@ type Config struct {
 	CharacterLookup func(ctx context.Context, characterID string) (*spicewood.Character, error)
 	// Observer receives decoded UE 5.6 packet metadata (optional).
 	Observer func(PacketObservation)
+	// OnSessionReleased is called whenever a party's UDP session is closed or
+	// expires on idle timeout so PartyManager can clear stale GameSession info.
+	OnSessionReleased func(partyID string)
 }
 
 // Stats summarizes live sessions for /seen and diagnostics.
@@ -334,6 +337,9 @@ func (b *Broker) ReleaseParty(partyID string) {
 	if s != nil {
 		s.stop()
 		b.log.Info("spicewood game session released", "party", partyID, "mode", s.mode, "port", s.port)
+		if b.cfg.OnSessionReleased != nil {
+			b.cfg.OnSessionReleased(partyID)
+		}
 	}
 }
 
@@ -558,17 +564,32 @@ func (s *session) runCleanRoom() {
 	}
 }
 
+func hexPreview(b []byte) string {
+	if len(b) > 48 {
+		b = b[:48]
+	}
+	return hex.EncodeToString(b)
+}
+
 func (s *session) handleCleanRoomPacket(addr netip.AddrPort, raw []byte) {
 	hsPkt, isHS, err := ue5.ParseHandshakePacket(raw)
 	if isHS {
 		if err != nil {
-			s.broker.log.Debug("ue5 handshake parse error", "party", s.partyID, "peer", addr, "err", err)
+			if s.broker.cfg.Observer != nil {
+				s.broker.log.Info("ue5 handshake parse error", "party", s.partyID, "peer", addr, "len", len(raw), "hex", hexPreview(raw), "err", err)
+			} else {
+				s.broker.log.Debug("ue5 handshake parse error", "party", s.partyID, "peer", addr, "err", err)
+			}
 			return
 		}
 		s.observe("c2s", addr.String(), raw, true, hsPkt, nil, nil, 0)
 		reply, verified, err := s.hs.Handle(addr, hsPkt)
 		if err != nil {
-			s.broker.log.Debug("ue5 handshake rejected", "party", s.partyID, "peer", addr, "err", err)
+			if s.broker.cfg.Observer != nil {
+				s.broker.log.Info("ue5 handshake rejected", "party", s.partyID, "peer", addr, "len", len(raw), "hex", hexPreview(raw), "err", err)
+			} else {
+				s.broker.log.Debug("ue5 handshake rejected", "party", s.partyID, "peer", addr, "err", err)
+			}
 			return
 		}
 		if verified {
@@ -600,7 +621,11 @@ func (s *session) handleCleanRoomPacket(addr netip.AddrPort, raw []byte) {
 
 	hdr, bunches, err := ue5.ParseGamePacket(raw)
 	if err != nil {
-		s.broker.log.Debug("ue5 gameplay packet parse error", "party", s.partyID, "peer", addr, "err", err)
+		if s.broker.cfg.Observer != nil {
+			s.broker.log.Info("ue5 gameplay packet parse error", "party", s.partyID, "peer", addr, "len", len(raw), "hex", hexPreview(raw), "err", err)
+		} else {
+			s.broker.log.Debug("ue5 gameplay packet parse error", "party", s.partyID, "peer", addr, "err", err)
+		}
 		return
 	}
 
@@ -623,7 +648,11 @@ func (s *session) handleCleanRoomPacket(addr netip.AddrPort, raw []byte) {
 		if full.ChIndex == ue5.ChIndexControl {
 			msg, err := ue5.DecodeControlMessage(full.Data, full.DataBits)
 			if err != nil {
-				s.broker.log.Debug("ue5 control decode error", "party", s.partyID, "peer", addr, "err", err)
+				if s.broker.cfg.Observer != nil {
+					s.broker.log.Info("ue5 control decode error", "party", s.partyID, "peer", addr, "bits", full.DataBits, "hex", hexPreview(full.Data), "err", err)
+				} else {
+					s.broker.log.Debug("ue5 control decode error", "party", s.partyID, "peer", addr, "err", err)
+				}
 				continue
 			}
 			decoded = append(decoded, msg)

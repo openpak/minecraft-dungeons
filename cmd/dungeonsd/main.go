@@ -176,7 +176,8 @@ func buildSpicewood(ctx context.Context, log *slog.Logger) (*spicewood.Handler, 
 			CharacterLookup: func(cctx context.Context, charID string) (*spicewood.Character, error) {
 				return store.GetCharacter(cctx, "", charID)
 			},
-			Observer: obs,
+			Observer:          obs,
+			OnSessionReleased: pm.ClearGameSession,
 		})
 		pm.SetAllocator(broker)
 		log.Info("spicewood hybrid game server broker enabled", "public_ip", pubIP, "ports", fmt.Sprintf("%d-%d", portMin, portMax), "region", region)
