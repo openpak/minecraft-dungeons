@@ -39,8 +39,11 @@ GOWORK=off go run ./cmd/dungeonsd
 | `PLAYFAB_INTERNAL_URL` / `PLAYFAB_INTERNAL_KEY[_FILE]` | `http://openpak-playfab:22651` | `openpak/playfab` internal entity token verification (`83156`) |
 | `XBL_INTERNAL_URL` / `XBL_INTERNAL_KEY[_FILE]` | `http://openpak-xbl:23513` | `openpak/xbl` internal XSTS verification (`00000000497C1B94` / `1805509784`) |
 | `REWARDS_EVENTS_URL` / `REWARDS_EVENTS_KEY[_FILE]` | unset | OpenPak Rewards event emission and `minecraft-dungeons` + `minecraft-dungeons-2` cosmetics inventory |
-| `DUNGEONS2_GAME_SERVER_ADDR` / `DUNGEONS2_GAME_SERVER_REGION` | unset / `WestEurope` | Optional dedicated UE5 Spicewood game server `ip:port` (`GamePort` UDP) advertised on `Party:ServerReady` |
-| `DUNGEONS2_S2S_SECRET[_FILE]` | unset | Shared secret for S2S dedicated server control plane (`/spicewood/multiplayerapi/gamesessions/*`, `/spicewood/dev/parties/*/attach`) |
+| `DUNGEONS2_GAME_SERVER_ADDR` / `DUNGEONS2_GAME_SERVER_REGION` | unset / `WestEurope` | Optional static dedicated UE5 Spicewood server `ip:port` (`GamePort` UDP) advertised on `Party:ServerReady` |
+| `DUNGEONS2_GAME_SERVER_PUBLIC_IP` / `DUNGEONS2_GAME_SERVER_BIND_IP` | unset / `0.0.0.0` | Enables the built-in hybrid clean-room UE 5.6 UDP game server + listen-server UDP relay (`internal/ue5`, `internal/spicewood/gameserver`) and advertises this IPv4 on `Party:ServerReady` |
+| `DUNGEONS2_GAME_SERVER_PORTS` | `23525-23529` | UDP port range (`GamePort`) allocated per active Spicewood session/relay when `DUNGEONS2_GAME_SERVER_PUBLIC_IP` is set |
+| `DUNGEONS2_GAME_SERVER_OBSERVE` | unset (`0`) | Set to `1` to passively log decoded UE 5.6 handshake and ControlChannel message metadata across both clean-room and relay sessions |
+| `DUNGEONS2_S2S_SECRET` / `_FILE` | unset | Shared secret for S2S dedicated server control plane (`/spicewood/multiplayerapi/gamesessions/*`, `/spicewood/dev/parties/*/attach`) |
 | `ACCOUNT_ERASE_KEY[_FILE]` | unset | Bearer key for `DELETE /internal/accounts/{id}/data` on `:23522` |
 | `VOICE_TURN_SECRET` | unset | coturn secret for Minecraft Dungeons 1 TURN REST credentials |
 

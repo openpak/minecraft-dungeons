@@ -950,6 +950,31 @@ func (h *Handler) handlePartySubroute(w http.ResponseWriter, r *http.Request, id
 			return
 		}
 		writeJSON(w, http.StatusOK, p)
+	case "host-relay":
+		switch r.Method {
+		case http.MethodPost:
+			var req struct {
+				Region string `json:"region"`
+			}
+			_ = decodeJSON(r, &req)
+			relay, p, errCode := h.Parties.AllocateHostRelay(id, partyID, req.Region)
+			if errCode != "" {
+				writeSpicewoodError(w, partyErrorStatus(errCode), errCode, "could not allocate listen-server relay")
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"relay": relay,
+				"party": p,
+			})
+		case http.MethodDelete:
+			if errCode := h.Parties.ReleaseHostRelay(id, partyID); errCode != "" {
+				writeSpicewoodError(w, partyErrorStatus(errCode), errCode, "could not release listen-server relay")
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			writeSpicewoodError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "use POST or DELETE")
+		}
 	default:
 		writeSpicewoodError(w, http.StatusNotFound, "NOT_FOUND", "unknown party route")
 	}

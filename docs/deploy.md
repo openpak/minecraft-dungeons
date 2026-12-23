@@ -28,7 +28,10 @@ go build -o dungeonsd ./cmd/dungeonsd
 | `XBL_INTERNAL_URL` | `http://openpak-xbl:23513` | `openpak/xbl` internal XSTS verification |
 | `XBL_INTERNAL_KEY` / `_FILE` | falls back to `WEBSITE_INTERNAL_KEY` | `X-Internal-Key` for `openpak/xbl` |
 | `REWARDS_EVENTS_URL` / `REWARDS_EVENTS_KEY[_FILE]` | unset | OpenPak Rewards events & `minecraft-dungeons` / `minecraft-dungeons-2` cosmetics inventory |
-| `DUNGEONS2_GAME_SERVER_ADDR` / `DUNGEONS2_GAME_SERVER_REGION` | unset / `WestEurope` | Optional dedicated UE5 Spicewood server `ip:port` (`GamePort` UDP) |
+| `DUNGEONS2_GAME_SERVER_ADDR` / `DUNGEONS2_GAME_SERVER_REGION` | unset / `WestEurope` | Optional static dedicated UE5 Spicewood server `ip:port` (`GamePort` UDP) |
+| `DUNGEONS2_GAME_SERVER_PUBLIC_IP` / `DUNGEONS2_GAME_SERVER_BIND_IP` | unset / `0.0.0.0` | Enables the built-in hybrid clean-room UE 5.6 UDP server + listen-server UDP relay (`GamePort` UDP advertised on `Party:ServerReady`) |
+| `DUNGEONS2_GAME_SERVER_PORTS` | `23525-23529` | Inclusive UDP port pool (`GamePort`) for clean-room UE 5.6 sessions and listen-server relays (publish `23525-23529/udp` in the quadlet when enabled) |
+| `DUNGEONS2_GAME_SERVER_OBSERVE` | unset (`0`) | Set to `1` to log decoded UE 5.6 handshake / `ControlChannel` metadata passively |
 | `DUNGEONS2_S2S_SECRET` / `_FILE` | unset | S2S secret for dedicated server control plane |
 | `DUNGEONS2_PUBLIC_HOST` | request `Host` | Optional public hostname override for SAS/WebSocket URLs |
 | `ACCOUNT_ERASE_KEY` / `_FILE` | unset | Bearer key for `DELETE /internal/accounts/{id}/data` on `:23522` |

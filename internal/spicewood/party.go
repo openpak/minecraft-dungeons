@@ -72,18 +72,40 @@ type Party struct {
 	UpdatedAt            time.Time         `json:"-"`
 }
 
+// HostRelayAllocation describes a NAT-traversing UDP relay slot allocated for
+// a party owner running a local UE 5.6 ?listen host.
+type HostRelayAllocation struct {
+	PartyID     string    `json:"partyId"`
+	Region      string    `json:"region"`
+	IPv4Address string    `json:"ipV4Address"`
+	Port        int       `json:"port"`
+	HostToken   string    `json:"hostToken"`
+	BindPrefix  string    `json:"bindPrefix"`
+	ExpiresAt   time.Time `json:"expiresAt"`
+}
+
+// GameServerAllocator is implemented by the hybrid Clean-Room + UDP Relay
+// broker so PartyManager can allocate headless UE 5.6 sessions on demand and
+// tear them down when a party disbands.
+type GameServerAllocator interface {
+	AllocateSession(party *Party, regions []string) (*GameSessionInfo, error)
+	AllocateHostRelay(party *Party, region string) (*HostRelayAllocation, error)
+	ReleaseParty(partyID string)
+}
+
 // PartyManager manages active parties, 6-character join codes, matchmaking
 // queues, and attached dedicated UE5 game servers.
 type PartyManager struct {
-	ws               *WSHub
-	defaultServer    *GameSessionInfo
-	mu               sync.Mutex
-	parties          map[string]*Party           // partyID -> Party
-	byCode           map[string]string           // CODE -> partyID
-	byAccount        map[string]string           // accountID -> partyID
-	matchQueue       map[string]matchTicket      // partyID -> ticket
-	attachedServers  map[string]*GameSessionInfo // partyID -> server
-	standbyServers   []*GameSessionInfo          // S2S-registered ready dedicated servers
+	ws              *WSHub
+	defaultServer   *GameSessionInfo
+	allocator       GameServerAllocator
+	mu              sync.Mutex
+	parties         map[string]*Party           // partyID -> Party
+	byCode          map[string]string           // CODE -> partyID
+	byAccount       map[string]string           // accountID -> partyID
+	matchQueue      map[string]matchTicket      // partyID -> ticket
+	attachedServers map[string]*GameSessionInfo // partyID -> server
+	standbyServers  []*GameSessionInfo          // S2S-registered ready dedicated servers
 }
 
 type matchTicket struct {
@@ -472,9 +494,14 @@ func (pm *PartyManager) LeaveMember(id *Identity, partyID, memberID string) (*Pa
 	delete(pm.matchQueue, p.ID)
 
 	if len(p.PartyMembers) == 0 {
+		alloc := pm.allocator
+		pid := p.ID
 		delete(pm.parties, p.ID)
 		delete(pm.byCode, p.Code)
 		delete(pm.attachedServers, p.ID)
+		if alloc != nil {
+			go alloc.ReleaseParty(pid)
+		}
 		return nil, ""
 	}
 	ownerChanged := false
@@ -637,6 +664,82 @@ func (pm *PartyManager) CancelMatchmaking(id *Identity) string {
 	return ""
 }
 
+// SetAllocator installs an on-demand game server / host relay allocator.
+func (pm *PartyManager) SetAllocator(a GameServerAllocator) {
+	pm.mu.Lock()
+	defer pm.mu.Unlock()
+	pm.allocator = a
+}
+
+// AllocateHostRelay allocates a listen-server UDP relay for partyID (party
+// owner only), binds it to the party, and emits Party:ServerReady so unmodded
+// guest clients connect to the relay's GamePort.
+func (pm *PartyManager) AllocateHostRelay(id *Identity, partyID, region string) (*HostRelayAllocation, *Party, string) {
+	pm.mu.Lock()
+	p := pm.parties[partyID]
+	if p == nil {
+		pm.mu.Unlock()
+		return nil, nil, "PARTY_NOT_FOUND"
+	}
+	if p.OwnerID != id.ProfileID {
+		pm.mu.Unlock()
+		return nil, nil, "NOT_ALLOWED"
+	}
+	alloc := pm.allocator
+	snapIn := cloneParty(p)
+	pm.mu.Unlock()
+
+	if alloc == nil {
+		return nil, nil, "COULD_NOT_START_GAME_SERVER"
+	}
+	relay, err := alloc.AllocateHostRelay(snapIn, region)
+	if err != nil {
+		return nil, nil, "COULD_NOT_START_GAME_SERVER"
+	}
+	gs := GameSessionInfo{
+		ServerID:    "relay-" + partyID,
+		Region:      relay.Region,
+		IPv4Address: relay.IPv4Address,
+		Ports: []GamePortInfo{{
+			Name:     "GamePort",
+			Port:     relay.Port,
+			Protocol: "UDP",
+		}},
+	}
+	snap, errCode := pm.AttachServer(partyID, gs)
+	if errCode != "" {
+		alloc.ReleaseParty(partyID)
+		return nil, nil, errCode
+	}
+	return relay, snap, ""
+}
+
+// ReleaseHostRelay detaches and closes any listen-server UDP relay for partyID
+// (party owner only).
+func (pm *PartyManager) ReleaseHostRelay(id *Identity, partyID string) string {
+	pm.mu.Lock()
+	p := pm.parties[partyID]
+	if p == nil {
+		pm.mu.Unlock()
+		return "PARTY_NOT_FOUND"
+	}
+	if p.OwnerID != id.ProfileID {
+		pm.mu.Unlock()
+		return "NOT_ALLOWED"
+	}
+	alloc := pm.allocator
+	p.GameSession = nil
+	delete(pm.attachedServers, p.ID)
+	p.Version++
+	p.UpdatedAt = time.Now().UTC()
+	pm.mu.Unlock()
+
+	if alloc != nil {
+		alloc.ReleaseParty(partyID)
+	}
+	return ""
+}
+
 // RegisterDedicatedServer registers a standby dedicated UE5 Spicewood server
 // (via S2S /spicewood/multiplayerapi/gamesessions/server/init).
 func (pm *PartyManager) RegisterDedicatedServer(gs GameSessionInfo) {
@@ -702,7 +805,25 @@ func (pm *PartyManager) RequestGameSession(id *Identity, partyID string, regions
 	} else if len(pm.standbyServers) > 0 {
 		gs = pm.standbyServers[0]
 		pm.standbyServers = pm.standbyServers[1:]
-	} else if pm.defaultServer != nil {
+	} else if pm.allocator != nil {
+		snapIn := cloneParty(p)
+		alloc := pm.allocator
+		pm.mu.Unlock()
+		allocated, err := alloc.AllocateSession(snapIn, regions)
+		pm.mu.Lock()
+		// Re-fetch party after releasing lock during socket allocation.
+		p = pm.parties[partyID]
+		if p == nil {
+			pm.mu.Unlock()
+			alloc.ReleaseParty(partyID)
+			pm.mu.Lock()
+			return nil, "PARTY_NOT_FOUND"
+		}
+		if err == nil && allocated != nil {
+			gs = allocated
+		}
+	}
+	if gs == nil && pm.defaultServer != nil {
 		cp := *pm.defaultServer
 		if len(regions) > 0 && strings.TrimSpace(regions[0]) != "" {
 			cp.Region = strings.TrimSpace(regions[0])
@@ -753,9 +874,14 @@ func (pm *PartyManager) leaveLocked(accountID, profileID string) {
 	p.PartyMembers = kept
 	delete(pm.matchQueue, p.ID)
 	if len(p.PartyMembers) == 0 {
+		alloc := pm.allocator
+		pid := p.ID
 		delete(pm.parties, p.ID)
 		delete(pm.byCode, p.Code)
 		delete(pm.attachedServers, p.ID)
+		if alloc != nil {
+			go alloc.ReleaseParty(pid)
+		}
 		return
 	}
 	p.Version++

@@ -32,6 +32,7 @@ import (
 	"github.com/openpak/minecraft-dungeons/internal/dungeons1"
 	sig "github.com/openpak/minecraft-dungeons/internal/signal"
 	"github.com/openpak/minecraft-dungeons/internal/spicewood"
+	"github.com/openpak/minecraft-dungeons/internal/spicewood/gameserver"
 )
 
 var version = "dev"
@@ -90,16 +91,16 @@ func Handlers(log *slog.Logger) (*api.Handler, *sig.Relay) {
 	return a, r
 }
 
-func buildSpicewood(ctx context.Context, log *slog.Logger) (*spicewood.Handler, func(), error) {
+func buildSpicewood(ctx context.Context, log *slog.Logger) (*spicewood.Handler, *gameserver.Broker, func(), error) {
 	storageDir := env("DUNGEONS_STORAGE_DIR", "")
 	store, err := spicewood.OpenStore(ctx, os.Getenv("DUNGEONS_DATABASE_URL"), storageDir)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	signer, err := spicewood.OpenSigner(storageDir)
 	if err != nil {
 		store.Close()
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	pfKey := secretEnv("PLAYFAB_INTERNAL_KEY", "PLAYFAB_INTERNAL_KEY_FILE")
@@ -141,7 +142,44 @@ func buildSpicewood(ctx context.Context, log *slog.Logger) (*spicewood.Handler, 
 	}
 
 	wsHub := spicewood.NewWSHub()
-	pm := spicewood.NewPartyManager(wsHub, os.Getenv("DUNGEONS2_GAME_SERVER_ADDR"), env("DUNGEONS2_GAME_SERVER_REGION", "WestEurope"))
+	region := env("DUNGEONS2_GAME_SERVER_REGION", "WestEurope")
+	pm := spicewood.NewPartyManager(wsHub, os.Getenv("DUNGEONS2_GAME_SERVER_ADDR"), region)
+
+	var broker *gameserver.Broker
+	if pubIP := strings.TrimSpace(os.Getenv("DUNGEONS2_GAME_SERVER_PUBLIC_IP")); pubIP != "" {
+		portMin, portMax, err := gameserver.ParsePortRange(env("DUNGEONS2_GAME_SERVER_PORTS", "23525-23529"))
+		if err != nil {
+			store.Close()
+			return nil, nil, nil, err
+		}
+		var obs func(gameserver.PacketObservation)
+		if v := strings.ToLower(strings.TrimSpace(os.Getenv("DUNGEONS2_GAME_SERVER_OBSERVE"))); v == "1" || v == "true" {
+			obs = func(o gameserver.PacketObservation) {
+				if o.IsHandshake && o.Handshake != nil {
+					log.Info("ue5 handshake observed", "party", o.PartyID, "mode", o.Mode, "dir", o.Direction, "type", o.Handshake.PacketType.String(), "ver", o.Handshake.CurVersion, "netver", o.Handshake.NetworkVersion, "features", o.Handshake.EngineNetworkFeatures)
+					return
+				}
+				for _, cm := range o.ControlMsgs {
+					log.Info("ue5 control observed", "party", o.PartyID, "mode", o.Mode, "dir", o.Direction, "msg", cm.Type.String())
+				}
+			}
+		}
+		broker = gameserver.NewBroker(gameserver.Config{
+			Log:           log,
+			BindIP:        env("DUNGEONS2_GAME_SERVER_BIND_IP", "0.0.0.0"),
+			PublicIP:      pubIP,
+			PortMin:       portMin,
+			PortMax:       portMax,
+			DefaultRegion: region,
+			PartyLookup:   pm.GetParty,
+			CharacterLookup: func(cctx context.Context, charID string) (*spicewood.Character, error) {
+				return store.GetCharacter(cctx, "", charID)
+			},
+			Observer: obs,
+		})
+		pm.SetAllocator(broker)
+		log.Info("spicewood hybrid game server broker enabled", "public_ip", pubIP, "ports", fmt.Sprintf("%d-%d", portMin, portMax), "region", region)
+	}
 
 	h := &spicewood.Handler{
 		Log:        log,
@@ -156,6 +194,9 @@ func buildSpicewood(ctx context.Context, log *slog.Logger) (*spicewood.Handler, 
 		PublicHost: strings.TrimSpace(os.Getenv("DUNGEONS2_PUBLIC_HOST")),
 	}
 	cleanup := func() {
+		if broker != nil {
+			broker.Close()
+		}
 		if rewardsClient != nil {
 			fctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			rewardsClient.Close(fctx)
@@ -163,7 +204,7 @@ func buildSpicewood(ctx context.Context, log *slog.Logger) (*spicewood.Handler, 
 		}
 		store.Close()
 	}
-	return h, cleanup, nil
+	return h, broker, cleanup, nil
 }
 
 func run(log *slog.Logger) error {
@@ -174,7 +215,7 @@ func run(log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	sw, cleanupSW, err := buildSpicewood(ctx, log)
+	sw, broker, cleanupSW, err := buildSpicewood(ctx, log)
 	if err != nil {
 		return err
 	}
@@ -285,11 +326,15 @@ func run(log *slog.Logger) error {
 	hm.HandleFunc("/healthz", okHealth)
 	hm.HandleFunc("/seen", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		resp := map[string]any{
 			"api":               a.Seen(),
 			"signal_live":       r.Live(),
 			"spicewood_ws_live": sw.WS.LiveClients(),
-		})
+		}
+		if broker != nil {
+			resp["spicewood_game_server"] = broker.Stats()
+		}
+		_ = json.NewEncoder(w).Encode(resp)
 	})
 	hm.HandleFunc("/internal/accounts/", func(w http.ResponseWriter, req *http.Request) {
 		if req.Method != http.MethodDelete || !strings.HasSuffix(req.URL.Path, "/data") {

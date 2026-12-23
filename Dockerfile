@@ -11,6 +11,6 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -buildvcs
 FROM gcr.io/distroless/static@sha256:4c2cd1dee442c9a99924a378c7c126fac8fef14771579ef567c3f2bdd7a5122a
 COPY --from=build /out/dungeonsd /dungeonsd
 USER nonroot:nonroot
-EXPOSE 23520 23521 23522
+EXPOSE 23520 23521 23522 23525/udp 23526/udp 23527/udp 23528/udp 23529/udp
 HEALTHCHECK CMD ["/dungeonsd", "healthcheck"]
 ENTRYPOINT ["/dungeonsd"]

@@ -1,0 +1,329 @@
+package gameserver
+
+import (
+	"bytes"
+	"context"
+	"net"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/openpak/minecraft-dungeons/internal/spicewood"
+	"github.com/openpak/minecraft-dungeons/internal/ue5"
+)
+
+func dialUDP(t *testing.T, port int) *net.UDPConn {
+	t.Helper()
+	c, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
+	if err != nil {
+		t.Fatalf("DialUDP(%d): %v", port, err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
+
+func readUDP(t *testing.T, c *net.UDPConn) []byte {
+	t.Helper()
+	_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+	buf := make([]byte, 4096)
+	n, err := c.Read(buf)
+	if err != nil {
+		t.Fatalf("UDP read: %v", err)
+	}
+	return buf[:n]
+}
+
+func doClientHandshake(t *testing.T, c *net.UDPConn) (serverSeq, clientSeq uint16) {
+	t.Helper()
+	initPkt := &ue5.HandshakePacket{
+		MinVersion:            ue5.MinHandshakeVersion,
+		CurVersion:            ue5.CurrentHandshakeVersion,
+		PacketType:            ue5.HandshakeInitialPacket,
+		SentPacketCount:       1,
+		NetworkVersion:        ue5.EngineNetworkVersion,
+		EngineNetworkFeatures: 0,
+	}
+	if _, err := c.Write(initPkt.Marshal()); err != nil {
+		t.Fatalf("write init: %v", err)
+	}
+	chal, isHS, err := ue5.ParseHandshakePacket(readUDP(t, c))
+	if err != nil || !isHS || chal.PacketType != ue5.HandshakeChallenge {
+		t.Fatalf("expected challenge, got isHS=%v pkt=%+v err=%v", isHS, chal, err)
+	}
+	resp := *chal
+	resp.PacketType = ue5.HandshakeResponse
+	if _, err := c.Write(resp.Marshal()); err != nil {
+		t.Fatalf("write resp: %v", err)
+	}
+	ack, isHS, err := ue5.ParseHandshakePacket(readUDP(t, c))
+	if err != nil || !isHS || ack.PacketType != ue5.HandshakeAck {
+		t.Fatalf("expected ack, got isHS=%v pkt=%+v err=%v", isHS, ack, err)
+	}
+	return ack.InitialSequences()
+}
+
+func TestCleanRoomEndToEndLoginAndJoin(t *testing.T) {
+	ws := spicewood.NewWSHub()
+	pm := spicewood.NewPartyManager(ws, "", "WestEurope")
+
+	alice := &spicewood.Identity{AccountID: "acct-a", ProfileID: "prof-alice", DisplayName: "Alice", Platform: "SWITCH"}
+	bob := &spicewood.Identity{AccountID: "acct-b", ProfileID: "prof-bob", DisplayName: "Bob", Platform: "SWITCH"}
+	party := pm.CreateParty(alice, "FRIENDS", true, "char-alice", nil)
+
+	var charLookups []string
+	var lookupMu sync.Mutex
+	broker := NewBroker(Config{
+		BindIP:        "127.0.0.1",
+		PublicIP:      "127.0.0.1",
+		DefaultRegion: "WestEurope",
+		PartyLookup:   pm.GetParty,
+		CharacterLookup: func(_ context.Context, charID string) (*spicewood.Character, error) {
+			lookupMu.Lock()
+			charLookups = append(charLookups, charID)
+			lookupMu.Unlock()
+			return &spicewood.Character{ID: charID}, nil
+		},
+	})
+	t.Cleanup(broker.Close)
+	pm.SetAllocator(broker)
+
+	// POST /gamesession allocates clean-room UE 5.6 UDP session automatically.
+	updated, errCode := pm.RequestGameSession(alice, party.ID, []string{"WestEurope"})
+	if errCode != "" || updated == nil || updated.GameSession == nil || len(updated.GameSession.Ports) == 0 {
+		t.Fatalf("RequestGameSession: err=%q party=%+v", errCode, updated)
+	}
+	port := updated.GameSession.Ports[0].Port
+
+	// 1. Alice connects over real UDP, completes StatelessConnect v4 + ControlChannel login.
+	cAlice := dialUDP(t, port)
+	sSeq, cSeq := doClientHandshake(t, cAlice)
+
+	sendCtrl := func(c *net.UDPConn, seq, ack uint16, chSeq uint32, open bool, data []byte, bits int) {
+		raw := ue5.MarshalGamePacket(ue5.PacketHeader{Seq: seq, AckedSeq: ack, History: 1, HistWords: 1}, &ue5.Bunch{
+			Control:    open,
+			Open:       open,
+			Reliable:   true,
+			ChIndex:    ue5.ChIndexControl,
+			ChSequence: chSeq,
+			ChName:     "Control",
+			Data:       data,
+			DataBits:   bits,
+		})
+		if _, err := c.Write(raw); err != nil {
+			t.Fatalf("sendCtrl: %v", err)
+		}
+	}
+
+	// NMT_Hello -> NMT_Challenge
+	helloBytes, helloBits := ue5.EncodeHello(ue5.HelloMsg{
+		IsLittleEndian:       1,
+		RemoteNetworkVersion: ue5.EngineNetworkVersion,
+	})
+	cSeq = (cSeq + 1) & ue5.PacketSeqMask
+	sendCtrl(cAlice, cSeq, sSeq, 1, true, helloBytes, helloBits)
+
+	hdr, bunches, err := ue5.ParseGamePacket(readUDP(t, cAlice))
+	if err != nil || len(bunches) != 1 {
+		t.Fatalf("expected NMT_Challenge packet: bunches=%d err=%v", len(bunches), err)
+	}
+	sSeq = hdr.Seq
+	msg, err := ue5.DecodeControlMessage(bunches[0].Data, bunches[0].DataBits)
+	if err != nil || msg.Type != ue5.NMTChallenge || msg.Challenge.Challenge == "" {
+		t.Fatalf("expected NMT_Challenge, got %+v err=%v", msg, err)
+	}
+
+	// NMT_Login -> NMT_Welcome (Overworld)
+	loginBytes, loginBits := ue5.EncodeLogin(ue5.LoginMsg{
+		ClientResponse:     msg.Challenge.Challenge,
+		RequestURL:         "/Game/Spicewood/Maps/Overworld/Overworld?PrimaryUserId=prof-alice?PartyUserId=prof-alice?ActiveCharacter=char-alice?Platform=SWITCH?NumGameplayTagNodes=842?ODTCheck=bom1?FeatureCheck=77",
+		UniqueIDBytes:      []byte("prof-alice"),
+		OnlinePlatformName: "SWITCH",
+	})
+	cSeq = (cSeq + 1) & ue5.PacketSeqMask
+	sendCtrl(cAlice, cSeq, sSeq, 2, false, loginBytes, loginBits)
+
+	hdr, bunches, err = ue5.ParseGamePacket(readUDP(t, cAlice))
+	if err != nil || len(bunches) != 1 {
+		t.Fatalf("expected NMT_Welcome packet: bunches=%d err=%v", len(bunches), err)
+	}
+	sSeq = hdr.Seq
+	msg, err = ue5.DecodeControlMessage(bunches[0].Data, bunches[0].DataBits)
+	if err != nil || msg.Type != ue5.NMTWelcome || msg.Welcome.MapName != DefaultOverworldMap {
+		t.Fatalf("expected NMT_Welcome Overworld, got %+v err=%v", msg, err)
+	}
+
+	// NMT_Netspeed + NMT_Join
+	nsBytes, nsBits := ue5.EncodeNetspeed(ue5.NetspeedMsg{NewNetSpeed: 80000})
+	cSeq = (cSeq + 1) & ue5.PacketSeqMask
+	sendCtrl(cAlice, cSeq, sSeq, 3, false, nsBytes, nsBits)
+	hdr, _, err = ue5.ParseGamePacket(readUDP(t, cAlice))
+	if err != nil {
+		t.Fatalf("expected ack after Netspeed: %v", err)
+	}
+	sSeq = hdr.Seq
+
+	jBytes, jBits := ue5.EncodeJoin()
+	cSeq = (cSeq + 1) & ue5.PacketSeqMask
+	sendCtrl(cAlice, cSeq, sSeq, 4, false, jBytes, jBits)
+	if _, _, err = ue5.ParseGamePacket(readUDP(t, cAlice)); err != nil {
+		t.Fatalf("expected ack after Join: %v", err)
+	}
+
+	snap, ok := broker.Snapshot(party.ID)
+	if !ok || snap.Mode != ModeCleanRoom || len(snap.JoinedPlayers) != 1 || !snap.JoinedPlayers[0].Joined {
+		t.Fatalf("unexpected clean-room snapshot: ok=%v snap=%+v", ok, snap)
+	}
+	if snap.JoinedPlayers[0].ActiveCharacter != "char-alice" || snap.JoinedPlayers[0].NetSpeed != 80000 {
+		t.Fatalf("unexpected player snapshot: %+v", snap.JoinedPlayers[0])
+	}
+
+	// 2. Unauthorized Bob (not in party) must receive NMT_Failure("NOT_IN_PARTY").
+	cBob := dialUDP(t, port)
+	bsSeq, bcSeq := doClientHandshake(t, cBob)
+	bcSeq = (bcSeq + 1) & ue5.PacketSeqMask
+	sendCtrl(cBob, bcSeq, bsSeq, 1, true, helloBytes, helloBits)
+	hdr, bunches, _ = ue5.ParseGamePacket(readUDP(t, cBob))
+	bsSeq = hdr.Seq
+	msg, _ = ue5.DecodeControlMessage(bunches[0].Data, bunches[0].DataBits)
+
+	badLogin, badBits := ue5.EncodeLogin(ue5.LoginMsg{
+		ClientResponse:     msg.Challenge.Challenge,
+		RequestURL:         "/Game/Spicewood/Maps/Overworld/Overworld?PrimaryUserId=" + bob.ProfileID + "?ActiveCharacter=char-bob?Platform=SWITCH",
+		OnlinePlatformName: "SWITCH",
+	})
+	bcSeq = (bcSeq + 1) & ue5.PacketSeqMask
+	sendCtrl(cBob, bcSeq, bsSeq, 2, false, badLogin, badBits)
+	_, bunches, err = ue5.ParseGamePacket(readUDP(t, cBob))
+	if err != nil || len(bunches) != 1 {
+		t.Fatalf("expected NMT_Failure for unauthorized Bob: %v", err)
+	}
+	msg, _ = ue5.DecodeControlMessage(bunches[0].Data, bunches[0].DataBits)
+	if msg.Type != ue5.NMTFailure || msg.Failure.ErrorMsg != "NOT_IN_PARTY" {
+		t.Fatalf("expected NOT_IN_PARTY failure, got %+v", msg)
+	}
+
+	lookupMu.Lock()
+	if len(charLookups) != 1 || charLookups[0] != "char-alice" {
+		t.Fatalf("expected character lookup for char-alice, got %v", charLookups)
+	}
+	lookupMu.Unlock()
+}
+
+func TestListenRelayForwardsBetweenHostAndMultipleGuestsWithObserver(t *testing.T) {
+	ws := spicewood.NewWSHub()
+	pm := spicewood.NewPartyManager(ws, "", "WestEurope")
+
+	alice := &spicewood.Identity{AccountID: "acct-a", ProfileID: "prof-alice", DisplayName: "Alice", Platform: "SWITCH"}
+	bob := &spicewood.Identity{AccountID: "acct-b", ProfileID: "prof-bob", DisplayName: "Bob", Platform: "SWITCH"}
+	party := pm.CreateParty(alice, "FRIENDS", true, "char-alice", nil)
+
+	var obsMu sync.Mutex
+	var observedHS int
+	broker := NewBroker(Config{
+		BindIP:        "127.0.0.1",
+		PublicIP:      "127.0.0.1",
+		DefaultRegion: "WestEurope",
+		PartyLookup:   pm.GetParty,
+		Observer: func(o PacketObservation) {
+			if o.IsHandshake {
+				obsMu.Lock()
+				observedHS++
+				obsMu.Unlock()
+			}
+		},
+	})
+	t.Cleanup(broker.Close)
+	pm.SetAllocator(broker)
+
+	// Non-owner cannot allocate host relay.
+	if _, _, errCode := pm.AllocateHostRelay(bob, party.ID, "WestEurope"); errCode != "NOT_ALLOWED" {
+		t.Fatalf("expected NOT_ALLOWED for non-owner, got %q", errCode)
+	}
+
+	// Owner allocates Listen-Server UDP Relay.
+	alloc, updated, errCode := pm.AllocateHostRelay(alice, party.ID, "WestEurope")
+	if errCode != "" || alloc == nil || updated == nil || updated.GameSession == nil {
+		t.Fatalf("AllocateHostRelay: err=%q alloc=%+v", errCode, alloc)
+	}
+	if updated.GameSession.Ports[0].Port != alloc.Port {
+		t.Fatalf("GameSession port %d != relay port %d", updated.GameSession.Ports[0].Port, alloc.Port)
+	}
+
+	// Host Switch binds its ?listen UDP socket to the relay using OPKHOST\0<token>.
+	hostConn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatalf("host ListenUDP: %v", err)
+	}
+	t.Cleanup(func() { _ = hostConn.Close() })
+	relayAddr := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: alloc.Port}
+
+	if _, err := hostConn.WriteToUDP([]byte(HostBindMagic+alloc.HostToken), relayAddr); err != nil {
+		t.Fatalf("host bind write: %v", err)
+	}
+	_ = hostConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	ackBuf := make([]byte, 64)
+	n, _, err := hostConn.ReadFromUDP(ackBuf)
+	if err != nil || string(ackBuf[:n]) != HostBindAck {
+		t.Fatalf("expected %q, got %q err=%v", HostBindAck, string(ackBuf[:n]), err)
+	}
+
+	// Guest 1 and Guest 2 both connect to the SAME GamePort (unmodded Switch clients!).
+	g1 := dialUDP(t, alloc.Port)
+	g2 := dialUDP(t, alloc.Port)
+
+	hs1 := (&ue5.HandshakePacket{
+		MinVersion:     ue5.MinHandshakeVersion,
+		CurVersion:     ue5.CurrentHandshakeVersion,
+		PacketType:     ue5.HandshakeInitialPacket,
+		NetworkVersion: ue5.EngineNetworkVersion,
+	}).Marshal()
+	hs2 := (&ue5.HandshakePacket{
+		MinVersion:      ue5.MinHandshakeVersion,
+		CurVersion:      ue5.CurrentHandshakeVersion,
+		PacketType:      ue5.HandshakeInitialPacket,
+		SentPacketCount: 2,
+		NetworkVersion:  ue5.EngineNetworkVersion,
+	}).Marshal()
+
+	if _, err := g1.Write(hs1); err != nil {
+		t.Fatalf("g1 write: %v", err)
+	}
+	buf := make([]byte, 4096)
+	_ = hostConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	n, from1, err := hostConn.ReadFromUDP(buf)
+	if err != nil || !bytes.Equal(buf[:n], hs1) {
+		t.Fatalf("host did not receive g1 packet intact: err=%v", err)
+	}
+
+	if _, err := g2.Write(hs2); err != nil {
+		t.Fatalf("g2 write: %v", err)
+	}
+	_ = hostConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	n, from2, err := hostConn.ReadFromUDP(buf)
+	if err != nil || !bytes.Equal(buf[:n], hs2) {
+		t.Fatalf("host did not receive g2 packet intact: err=%v", err)
+	}
+	if from1.Port == from2.Port {
+		t.Fatalf("expected distinct source ports for g1 (%d) and g2 (%d) so host UIpNetDriver separates UIpConnections", from1.Port, from2.Port)
+	}
+
+	// Host replies to each guest via their distinct source ports -> each guest receives its exact reply.
+	reply1 := []byte("reply-to-guest-1")
+	reply2 := []byte("reply-to-guest-2")
+	_, _ = hostConn.WriteToUDP(reply1, from1)
+	_, _ = hostConn.WriteToUDP(reply2, from2)
+
+	if got := readUDP(t, g1); !bytes.Equal(got, reply1) {
+		t.Fatalf("g1 got %q want %q", got, reply1)
+	}
+	if got := readUDP(t, g2); !bytes.Equal(got, reply2) {
+		t.Fatalf("g2 got %q want %q", got, reply2)
+	}
+
+	obsMu.Lock()
+	gotHS := observedHS
+	obsMu.Unlock()
+	if gotHS < 2 {
+		t.Fatalf("expected passive observer to decode >=2 UE5 handshakes, got %d", gotHS)
+	}
+}
