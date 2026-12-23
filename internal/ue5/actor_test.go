@@ -317,7 +317,7 @@ func TestBuildClientRestartBunchRoundTrip(t *testing.T) {
 
 func TestSubobjectMinimalReplicationTagCountMapLayout(t *testing.T) {
 	rw := NewRepWriter()
-	rw.WriteMinimalReplicationTagCountMap(RepASCReplicatedLooseTags, []string{"SW_State_TransitionScreenRequested"})
+	rw.WriteMinimalReplicationTagCountMap(RepASCReplicatedLooseTags, []string{"SW.State.TransitionScreenRequested"})
 	repData, repBits := rw.Finish()
 
 	b := BuildSubobjectUpdateBunch(7, 541, []NetGUIDExport{{
@@ -363,7 +363,7 @@ func TestSubobjectMinimalReplicationTagCountMapLayout(t *testing.T) {
 	num, _ := r.ReadInt32()
 	term, _ := r.ReadIntPacked()
 	if chk != 0 || h != 16 || cnt != 1 || fast != 0 || dyn != 0 || hard != 0 ||
-		tag != "SW_State_TransitionScreenRequested" || num != 0 || term != 0 || r.BitsLeft() != 0 {
+		tag != "SW.State.TransitionScreenRequested" || num != 0 || term != 0 || r.BitsLeft() != 0 {
 		t.Fatalf("tag count map mismatch: chk=%d h=%d cnt=%d fast=%d dyn=%d hard=%d tag=%q num=%d term=%d left=%d",
 			chk, h, cnt, fast, dyn, hard, tag, num, term, r.BitsLeft())
 	}

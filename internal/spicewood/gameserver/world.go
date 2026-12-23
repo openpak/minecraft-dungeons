@@ -32,9 +32,10 @@ const (
 	worldTickInterval = 2 * time.Second
 
 	// Native GameplayTag monitored by UTransitionScreenComponent (0x551e930..0x551ec3c):
-	// transitioning 1 -> 0 on the locally-controlled Hero's USWAbilitySystemComponent
-	// invokes WorldTransitionEnd -> SWUIViewport::RemoveLoadingScreen (0x47e5490).
-	tagTransitionScreenRequested = "SW_State_TransitionScreenRequested"
+	// sub_36649a0 replaces '_' with '.' when registering SW_State_TransitionScreenRequested
+	// -> "SW.State.TransitionScreenRequested". Toggling 1 -> 0 on the locally-controlled
+	// Hero's USWAbilitySystemComponent drives WorldTransitionEnd -> SWUIViewport::RemoveLoadingScreen.
+	tagTransitionScreenRequested = "SW.State.TransitionScreenRequested"
 )
 
 var staticNetGUIDDefs = map[uint64]ue5.NetGUIDExport{
