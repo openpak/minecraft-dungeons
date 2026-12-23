@@ -211,6 +211,132 @@ func WriteActorContentBlock(w *BitWriter, hasRepLayout bool, payload []byte, pay
 	}
 }
 
+// ActorContentBlock represents one decoded UActorChannel content block from an
+// incoming client->server ActorChannel bunch.
+type ActorContentBlock struct {
+	HasRepLayout  bool
+	IsActor       bool
+	SubobjectGUID uint64
+	Payload       []byte
+	PayloadBits   int
+}
+
+// ParseActorContentBlocks parses one or more UActorChannel content blocks from
+// a non-open ActorChannel bunch (optionally skipping a leading NetGUID export
+// block when hasPackageMapExports is true).
+func ParseActorContentBlocks(data []byte, dataBits int, hasPackageMapExports bool) ([]ActorContentBlock, error) {
+	r := NewBitReader(data, dataBits)
+	if hasPackageMapExports {
+		bRepExport, err := r.ReadBit()
+		if err != nil {
+			return nil, err
+		}
+		if bRepExport != 0 {
+			return nil, ErrBitUnderflow
+		}
+		numGUIDs, err := r.ReadInt32()
+		if err != nil || numGUIDs < 0 || numGUIDs > 1024 {
+			return nil, ErrBitUnderflow
+		}
+		for i := int32(0); i < numGUIDs; i++ {
+			if _, err := r.ReadIntPacked64(); err != nil {
+				return nil, err
+			}
+			flags, err := r.ReadUint8()
+			if err != nil {
+				return nil, err
+			}
+			if flags&ExportFlagHasPath != 0 {
+				outer, err := r.ReadIntPacked64()
+				if err != nil {
+					return nil, err
+				}
+				if outer != 0 {
+					// Consume outer flags if non-zero (ExportFlags=0 when already exported).
+					of, err := r.ReadUint8()
+					if err != nil {
+						return nil, err
+					}
+					if of&ExportFlagHasPath != 0 {
+						return nil, ErrBitUnderflow
+					}
+				}
+				if _, err := r.ReadFString(); err != nil {
+					return nil, err
+				}
+			}
+			if flags&ExportFlagHasNetworkChecksum != 0 {
+				if _, err := r.ReadUint32(); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+
+	var blocks []ActorContentBlock
+	for r.BitsLeft() >= 10 {
+		hasRep, err := r.ReadBit()
+		if err != nil {
+			return blocks, err
+		}
+		isActor, err := r.ReadBit()
+		if err != nil {
+			return blocks, err
+		}
+		blk := ActorContentBlock{
+			HasRepLayout: hasRep != 0,
+			IsActor:      isActor != 0,
+		}
+		if !blk.IsActor {
+			stablyNamed, err := r.ReadBit()
+			if err != nil {
+				return blocks, err
+			}
+			guid, err := r.ReadIntPacked64()
+			if err != nil {
+				return blocks, err
+			}
+			blk.SubobjectGUID = guid
+			if stablyNamed == 0 {
+				if _, err := r.ReadBit(); err != nil { // bDeleteSubObject
+					return blocks, err
+				}
+				if _, err := r.ReadIntPacked64(); err != nil { // class/outer
+					return blocks, err
+				}
+			}
+		}
+		payloadBits, err := r.ReadIntPacked()
+		if err != nil {
+			return blocks, err
+		}
+		if int(payloadBits) > r.BitsLeft() {
+			return blocks, ErrBitUnderflow
+		}
+		bw := NewBitWriter(int(payloadBits))
+		rem := int(payloadBits)
+		for rem >= 8 {
+			by, err := r.ReadUint8()
+			if err != nil {
+				return blocks, err
+			}
+			bw.WriteUint8(by)
+			rem -= 8
+		}
+		if rem > 0 {
+			bits, err := r.ReadBits(rem)
+			if err != nil {
+				return blocks, err
+			}
+			bw.WriteBits(bits, rem)
+		}
+		blk.Payload = bw.Bytes()
+		blk.PayloadBits = int(payloadBits)
+		blocks = append(blocks, blk)
+	}
+	return blocks, nil
+}
+
 // RepWriter builds a UE 5.6 FRepLayout::SendProperties payload (0x30e52d0).
 type RepWriter struct {
 	w *BitWriter

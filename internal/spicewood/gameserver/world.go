@@ -390,18 +390,42 @@ func (s *session) handleActorBunch(peer *cleanPeer, b *ue5.Bunch) {
 	uid := peer.primaryUserID
 	s.mu.Unlock()
 
+	blocks, err := ue5.ParseActorContentBlocks(b.Data, b.DataBits, b.HasPackageMapExports)
 	if s.broker.cfg.Observer != nil {
 		s.broker.log.Info("ue5 actor bunch c2s",
 			"party", s.partyID, "user", uid,
 			"ch", b.ChIndex, "actorGUID", actorGUID,
 			"chSeq", b.ChSequence, "reliable", b.Reliable,
 			"open", b.Open, "close", b.Close, "exports", b.HasPackageMapExports,
-			"bits", b.DataBits, "hex", hexPreview(b.Data))
+			"bits", b.DataBits, "blocks", len(blocks), "parseErr", err,
+			"hex", hexPreview(b.Data))
+		for i, blk := range blocks {
+			s.broker.log.Info("ue5 actor content block c2s",
+				"party", s.partyID, "ch", b.ChIndex, "actorGUID", actorGUID,
+				"idx", i, "hasRep", blk.HasRepLayout, "isActor", blk.IsActor,
+				"subGUID", blk.SubobjectGUID, "bits", blk.PayloadBits,
+				"hex", hexPreview(blk.Payload), "ascii", asciiPreview(blk.Payload, 180))
+		}
 	} else {
 		s.broker.log.Debug("ue5 actor bunch c2s",
 			"party", s.partyID, "user", uid,
 			"ch", b.ChIndex, "actorGUID", actorGUID,
-			"chSeq", b.ChSequence, "bits", b.DataBits)
+			"chSeq", b.ChSequence, "bits", b.DataBits, "blocks", len(blocks))
 	}
 	s.sendAck(peer)
+}
+
+func asciiPreview(b []byte, max int) string {
+	if len(b) > max {
+		b = b[:max]
+	}
+	out := make([]byte, len(b))
+	for i, c := range b {
+		if c >= 32 && c < 127 {
+			out[i] = c
+		} else {
+			out[i] = '.'
+		}
+	}
+	return string(out)
 }

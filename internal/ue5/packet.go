@@ -106,10 +106,14 @@ func ParseGamePacket(raw []byte) (*PacketHeader, []*Bunch, error) {
 		}
 	}
 
-	// UE 5.6 UNetConnection::ReceivedPacket (0x2e643d8..0x2e64410):
-	//   1 bit bHasJitterClockTime; if 1 -> SerializeInt(JitterClockTime, 1024) (10 bits)
-	// Followed by ReadPacketInfo (0x2e63e6c):
-	//   1 bit bHasServerFrameTime (client->server is 0; server->client adds uint8 if 1).
+	// UE 5.6 UNetConnection::ReceivedPacket (0x2e643d8..0x2e64424, 0x2e64610):
+	//   1 bit bHasJitterClockTime;
+	//   if 1:
+	//     SerializeInt(JitterClockTime, 1024) (10 bits)
+	//     ReadPacketInfo(bHasPacketInfo=1) (0x2e63e9c):
+	//       1 bit bHasServerFrameTime; if 1 -> uint8 ServerFrameTime
+	//   if 0:
+	//     ReadPacketInfo(bHasPacketInfo=0) returns immediately without reading bits.
 	var hasJitter bool
 	var jitterClock uint32
 	var hasServerFrameTime bool
@@ -125,14 +129,19 @@ func ParseGamePacket(raw []byte) (*PacketHeader, []*Bunch, error) {
 				return nil, nil, err
 			}
 			jitterClock = jc
+			if r.BitsLeft() >= 1 {
+				bf, err := r.ReadBit()
+				if err != nil {
+					return nil, nil, err
+				}
+				hasServerFrameTime = bf != 0
+				if hasServerFrameTime && r.BitsLeft() >= 8 {
+					if _, err := r.ReadUint8(); err != nil {
+						return nil, nil, err
+					}
+				}
+			}
 		}
-	}
-	if r.BitsLeft() >= 1 {
-		bf, err := r.ReadBit()
-		if err != nil {
-			return nil, nil, err
-		}
-		hasServerFrameTime = bf != 0
 	}
 
 	hdr := &PacketHeader{
@@ -234,6 +243,11 @@ func readBunch(r *BitReader) (*Bunch, error) {
 			return nil, err
 		}
 		b.PartialInitial = v != 0
+		// UE 5.6 (EngineNetVer >= 36, 0x2e64dd4 & 0x2e656f0..0x2e6577c):
+		// extra partial flag bit (bit 9) serialized between bPartialInitial and bPartialFinal.
+		if _, err = r.ReadBit(); err != nil {
+			return nil, err
+		}
 		v, err = r.ReadBit()
 		if err != nil {
 			return nil, err
@@ -393,6 +407,8 @@ func writeBunch(w *BitWriter, b *Bunch) {
 		} else {
 			w.WriteBit(0)
 		}
+		// UE 5.6 (EngineNetVer >= 36, 0x2e656f0..0x2e6577c): extra partial flag bit (0).
+		w.WriteBit(0)
 		if b.PartialFinal {
 			w.WriteBit(1)
 		} else {
@@ -474,11 +490,16 @@ func hardcodedChannelIndex(name string) (uint32, bool) {
 
 // PartialAssembler reassembles multi-packet UE 5.6 partial bunches per channel.
 type PartialAssembler struct {
-	byChannel map[uint32]*BitWriter
+	byChannel map[uint32]*partialState
+}
+
+type partialState struct {
+	initial Bunch
+	buf     *BitWriter
 }
 
 func NewPartialAssembler() *PartialAssembler {
-	return &PartialAssembler{byChannel: map[uint32]*BitWriter{}}
+	return &PartialAssembler{byChannel: map[uint32]*partialState{}}
 }
 
 // Push feeds a bunch into the assembler. Non-partial bunches are returned
@@ -488,29 +509,34 @@ func (a *PartialAssembler) Push(b *Bunch) (*Bunch, bool) {
 		return b, true
 	}
 	if b.PartialInitial {
-		a.byChannel[b.ChIndex] = NewBitWriter(b.DataBits * 2)
+		a.byChannel[b.ChIndex] = &partialState{
+			initial: *b,
+			buf:     NewBitWriter(b.DataBits * 2),
+		}
 	}
-	w := a.byChannel[b.ChIndex]
-	if w == nil {
+	st := a.byChannel[b.ChIndex]
+	if st == nil {
 		return nil, false
 	}
 	fullBytes := b.DataBits / 8
 	remBits := b.DataBits % 8
 	if fullBytes > 0 {
-		w.WriteBytes(b.Data[:fullBytes])
+		st.buf.WriteBytes(b.Data[:fullBytes])
 	}
 	if remBits > 0 {
-		w.WriteBits(uint64(b.Data[fullBytes]), remBits)
+		st.buf.WriteBits(uint64(b.Data[fullBytes]), remBits)
 	}
 	if !b.PartialFinal {
 		return nil, false
 	}
 	delete(a.byChannel, b.ChIndex)
-	merged := *b
+	merged := st.initial
+	merged.Close = b.Close
+	merged.CloseReason = b.CloseReason
 	merged.Partial = false
 	merged.PartialInitial = false
 	merged.PartialFinal = false
-	merged.Data = w.Bytes()
-	merged.DataBits = w.NumBits()
+	merged.Data = st.buf.Bytes()
+	merged.DataBits = st.buf.NumBits()
 	return &merged, true
 }

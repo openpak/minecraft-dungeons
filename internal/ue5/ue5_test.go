@@ -282,3 +282,74 @@ func TestParseRealSwitchV1220HelloAndKeepalive(t *testing.T) {
 		t.Fatalf("unexpected keepalive: hdr=%+v bunches=%d", khdr, len(kbunches))
 	}
 }
+
+func TestParseRealSwitchV1220PartialActorRPC(t *testing.T) {
+	// Live 3-packet partial ActorChannel RPC captured from Switch v1.2.2.0 on ChIndex=6
+	// (BP_GameplayPlayerController_C): p1 (969B, bHasJitter=1), p2 (968B, bHasJitter=0),
+	// p3 (497B, bHasJitter=0, PartialFinal=1).
+	// Reconstruct full-length packets by zero-padding payload tails and adding the
+	// inner + outer termination bits at the exact captured packet lengths.
+	buildPkt := func(prefixHex string, totalLen int) []byte {
+		pre, err := hex.DecodeString(prefixHex)
+		if err != nil {
+			t.Fatalf("decode hex: %v", err)
+		}
+		buf := make([]byte, totalLen)
+		copy(buf, pre)
+		buf[totalLen-1] = 0xC0 // two termination '1' bits
+		return buf
+	}
+
+	p1 := buildPkt("049c74ace4070000c0ff9181a7243370b72c44007b12225003609e0000005e8ec2daca5ea6e0d2c6caeededec85e9ac2", 969)
+	p2 := buildPkt("049c74ade4070000003210156406ee2f324435584d443743544d4e4c45394a53345943343457505032000000000000e6", 968)
+	p3 := buildPkt("049c74aee407000000323015666666b29727bb32b9bb373936b297afa332b732b930ba32b2af171a9a1cab24a5a921ab", 425)
+
+	h1, b1, err := ParseGamePacket(p1)
+	if err != nil || !h1.HasJitterClock || h1.JitterClockTime != 1023 || len(b1) != 1 {
+		t.Fatalf("p1: hdr=%+v len=%d err=%v", h1, len(b1), err)
+	}
+	if !b1[0].Reliable || !b1[0].Partial || !b1[0].PartialInitial || b1[0].PartialFinal ||
+		b1[0].ChIndex != 6 || b1[0].ChSequence != 167 || b1[0].ChName != "Actor" || b1[0].DataBits != 7616 {
+		t.Fatalf("unexpected p1 bunch: %+v", b1[0])
+	}
+
+	h2, b2, err := ParseGamePacket(p2)
+	if err != nil || h2.HasJitterClock || len(b2) != 1 {
+		t.Fatalf("p2: hdr=%+v len=%d err=%v", h2, len(b2), err)
+	}
+	if !b2[0].Reliable || !b2[0].Partial || b2[0].PartialInitial || b2[0].PartialFinal ||
+		b2[0].ChIndex != 6 || b2[0].ChSequence != 168 || b2[0].ChName != "Actor" || b2[0].DataBits != 7616 {
+		t.Fatalf("unexpected p2 bunch: %+v", b2[0])
+	}
+
+	h3, b3, err := ParseGamePacket(p3)
+	if err != nil || h3.HasJitterClock || len(b3) != 1 {
+		t.Fatalf("p3: hdr=%+v len=%d err=%v", h3, len(b3), err)
+	}
+	if !b3[0].Reliable || !b3[0].Partial || b3[0].PartialInitial || !b3[0].PartialFinal ||
+		b3[0].ChIndex != 6 || b3[0].ChSequence != 169 || b3[0].ChName != "Actor" || b3[0].DataBits != 3276 {
+		t.Fatalf("unexpected p3 bunch: %+v", b3[0])
+	}
+
+	asm := NewPartialAssembler()
+	if _, ok := asm.Push(b1[0]); ok {
+		t.Fatal("p1 should not finish partial")
+	}
+	if _, ok := asm.Push(b2[0]); ok {
+		t.Fatal("p2 should not finish partial")
+	}
+	full, ok := asm.Push(b3[0])
+	if !ok {
+		t.Fatal("p3 should complete partial")
+	}
+	if full.DataBits != 18508 {
+		t.Fatalf("reassembled bits = %d, want 18508", full.DataBits)
+	}
+	blocks, err := ParseActorContentBlocks(full.Data, full.DataBits, full.HasPackageMapExports)
+	if err != nil || len(blocks) != 1 {
+		t.Fatalf("ParseActorContentBlocks: blocks=%d err=%v", len(blocks), err)
+	}
+	if blocks[0].HasRepLayout || !blocks[0].IsActor || blocks[0].PayloadBits != 18482 {
+		t.Fatalf("unexpected content block: %+v", blocks[0])
+	}
+}
