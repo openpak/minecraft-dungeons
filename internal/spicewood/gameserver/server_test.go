@@ -498,6 +498,12 @@ func TestCleanRoomMultiplayerReplication(t *testing.T) {
 			t.Fatalf("alice initial actor %d: bunches=%d err=%v", i, len(bunches), err)
 		}
 		b := bunches[0]
+		if b.Partial && b.HasPackageMapExports {
+			t.Fatalf("alice ch=%d partial bunch must not carry HasPackageMapExports (UChannel::ReceivedNextBunch 0x2b17270 discards trailing payload): %+v", b.ChIndex, b)
+		}
+		if b.Partial && !b.PartialFinal && b.DataBits%8 != 0 {
+			t.Fatalf("alice ch=%d non-final partial bunch must be byte-aligned (0x2b17270:309), got %d bits", b.ChIndex, b.DataBits)
+		}
 		if b.Reliable {
 			if prev, ok := aliceLastChSeq[b.ChIndex]; ok {
 				want := (prev + 1) % ue5.MaxChSequence

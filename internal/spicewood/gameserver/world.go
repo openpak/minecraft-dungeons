@@ -456,19 +456,30 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	ascData, ascBits := ascInit.Finish()
 	s.sendBunch(peer, ue5.BuildSubobjectUpdateBunch(heroCh, allocSeq(heroCh), ascExports, heroASCGUID, ascData, ascBits))
 
-	// Build & send 8: Replicate core GameplayAbilities via ActivatableAbilities
-	// CustomDelta (FieldNetIndex=7 on USWAbilitySystemComponent).
+	// Build & send 8: Export GameplayAbility CDO NetGUIDs in a standalone
+	// non-partial export bunch (UChannel::ReceivedNextBunch 0x2b17270 discards
+	// payload bits after NetGUID exports on PartialInitial bunches), then
+	// replicate core GameplayAbilities via ActivatableAbilities CustomDelta
+	// (FieldNetIndex=7 on USWAbilitySystemComponent).
+	if len(heroAbilityExports) > 0 {
+		s.sendBunch(peer, ue5.BuildNetGUIDExportBunch(heroCh, allocSeq(heroCh), heroAbilityExports))
+	}
 	abDelta, abDeltaBits := ue5.BuildActivatableAbilitiesDeltaPayload(1, defaultHeroAbilities(heroGUID))
-	s.sendBunch(peer, ue5.BuildSubobjectFieldBunch(heroCh, allocSeq(heroCh), heroAbilityExports, heroASCGUID, ue5.FieldASCActivatableAbilities, ue5.ASCMaxNetFieldIndex, abDelta, abDeltaBits))
+	s.sendBunch(peer, ue5.BuildSubobjectFieldBunch(heroCh, allocSeq(heroCh), nil, heroASCGUID, ue5.FieldASCActivatableAbilities, ue5.ASCMaxNetFieldIndex, abDelta, abDeltaBits))
 
-	// Build & send 9: Spawn ServerComponent UInventoryManagerComponent and
-	// replicate starter equipped gear (Sword, Bow, Scamp Chest, 3 Artifacts).
+	// Build & send 9: Export UInventoryManagerComponent class NetGUID in a
+	// standalone export bunch, then spawn ServerComponent
+	// UInventoryManagerComponent and replicate starter equipped gear
+	// (Sword, Bow, Scamp Chest, 3 Artifacts).
+	if len(heroInvExports) > 0 {
+		s.sendBunch(peer, ue5.BuildNetGUIDExportBunch(heroCh, allocSeq(heroCh), heroInvExports))
+	}
 	invRep := ue5.NewRepWriter()
 	invRep.WriteBool(ue5.RepComponentIsActive, true)
 	invRep.WriteBool(ue5.RepComponentReplicates, true)
 	invRepData, invRepBits := invRep.Finish()
 	invDelta, invDeltaBits := ue5.BuildInventoryReplicatedItemsDeltaPayload(1, defaultHeroEquipment(playerID, slot))
-	s.sendBunch(peer, ue5.BuildDynamicSubobjectWithCustomDeltaBunch(heroCh, allocSeq(heroCh), heroInvExports, heroInvGUID, guidClassInventoryManager, invRepData, invRepBits, ue5.FieldInventoryReplicatedItems, ue5.InventoryMaxNetFieldIndex, invDelta, invDeltaBits))
+	s.sendBunch(peer, ue5.BuildDynamicSubobjectWithCustomDeltaBunch(heroCh, allocSeq(heroCh), nil, heroInvGUID, guidClassInventoryManager, invRepData, invRepBits, ue5.FieldInventoryReplicatedItems, ue5.InventoryMaxNetFieldIndex, invDelta, invDeltaBits))
 
 	// Fallback timer: normally ServerAcknowledgePossession triggers dismissal
 	// immediately once the client finishes streaming Overworld sublevels (up to

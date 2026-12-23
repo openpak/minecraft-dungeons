@@ -1045,6 +1045,28 @@ func ParseServerTryActivateAbility(paramPayload []byte, paramBits int) (handle i
 	return handle, inputPressed, pk, nil
 }
 
+// BuildNetGUIDExportBunch builds a standalone reliable ActorChannel bunch
+// carrying only NetGUID exports (no content blocks). In UE 5.6
+// UChannel::ReceivedNextBunch (0x2b17270 line 304), a PartialInitial bunch with
+// bHasPackageMapExports=1 skips AppendDataFromChecked and discards all trailing
+// payload bits; sending NetGUID exports in their own small non-partial bunch
+// immediately before any large/split bunch (such as ActivatableAbilities or
+// UInventoryManagerComponent) ensures UChannel::ReceivedRawBunch (0x2b16ae0)
+// registers every GUID cleanly before partial reassembly starts.
+func BuildNetGUIDExportBunch(chIndex, chSeq uint32, exports []NetGUIDExport) *Bunch {
+	w := NewBitWriter(256 + len(exports)*64)
+	WriteNetGUIDExports(w, exports)
+	return &Bunch{
+		Reliable:             true,
+		ChIndex:              chIndex,
+		HasPackageMapExports: true,
+		ChSequence:           chSeq,
+		ChName:               "Actor",
+		Data:                 w.Bytes(),
+		DataBits:             w.NumBits(),
+	}
+}
+
 // BuildSubobjectFieldBunch builds a reliable ActorChannel bunch with a single
 // bHasRepLayout=0 content block on a stably-named default subobject (used for
 // CustomDelta properties such as AbilitySystem.ActivatableAbilities and
