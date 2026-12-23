@@ -138,16 +138,16 @@ func TestRepWriterAndContentBlock(t *testing.T) {
 	if h != RepGameStateReplicatedHasBegun || bv != 1 {
 		t.Fatalf("bool mismatch: h=%d v=%d", h, bv)
 	}
-	// Handle 14 (RoleAuthority=3)
+	// Handle 14 (RoleAuthority=3, 3 bits for EngineNetVer > 16)
 	h, _ = cr.ReadIntPacked()
-	rv, _ := cr.ReadInt(4)
-	if h != RepActorRole || rv != uint32(RoleAuthority) {
+	rv, _ := cr.ReadBits(3)
+	if h != RepActorRole || rv != uint64(RoleAuthority) {
 		t.Fatalf("role mismatch: h=%d v=%d", h, rv)
 	}
-	// Handle 5 (RoleSimulatedProxy=1)
+	// Handle 5 (RoleSimulatedProxy=1, 3 bits for EngineNetVer > 16)
 	h, _ = cr.ReadIntPacked()
-	rv, _ = cr.ReadInt(4)
-	if h != RepActorRemoteRole || rv != uint32(RoleSimulatedProxy) {
+	rv, _ = cr.ReadBits(3)
+	if h != RepActorRemoteRole || rv != uint64(RoleSimulatedProxy) {
 		t.Fatalf("remote role mismatch: h=%d v=%d", h, rv)
 	}
 	// Handle 16 (ObjectGUID=7)

@@ -2,7 +2,8 @@ package ue5
 
 import "math"
 
-// UE 5.6 ENetRole values (serialized with SerializeInt(Role, ROLE_MAX=4), 2 bits).
+// UE 5.6 ENetRole values (EngineNetVer 42 > 16: FByteProperty::NetSerializeItem
+// at 0x42ae48 serializes 64 - clz(ROLE_MAX=4) = 3 bits via SerializeBits).
 const (
 	RoleNone            uint8 = 0
 	RoleSimulatedProxy  uint8 = 1
@@ -233,7 +234,7 @@ func (rw *RepWriter) WriteBool(handle uint32, v bool) {
 
 func (rw *RepWriter) WriteRole(handle uint32, role uint8) {
 	rw.w.WriteIntPacked(handle)
-	rw.w.WriteInt(uint32(role&3), 4)
+	rw.w.WriteBits(uint64(role&3), 3)
 }
 
 func (rw *RepWriter) WriteObjectGUID(handle uint32, guid uint64) {
@@ -266,10 +267,10 @@ func (rw *RepWriter) WriteFString(handle uint32, s string) {
 func (rw *RepWriter) WriteUniqueNetIDRepl(handle uint32, ossType, id string) {
 	rw.w.WriteIntPacked(handle)
 	if id == "" {
-		rw.w.WriteUint8(0)
+		rw.w.WriteUint8(0x03) // IsEncoded=1 | IsEmpty=1 (0x2eade50)
 		return
 	}
-	rw.w.WriteUint8(0xF8) // TypeHash=31 (Other), bHasType=1
+	rw.w.WriteUint8(0xF8) // IsEncoded=0, TypeHash=31 (Other) -> FString Type + FString ID (0x2eaece0)
 	rw.w.WriteFString(ossType)
 	rw.w.WriteFString(id)
 }
