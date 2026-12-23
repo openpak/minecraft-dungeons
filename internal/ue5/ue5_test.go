@@ -2,6 +2,7 @@ package ue5
 
 import (
 	"bytes"
+	"encoding/hex"
 	"net/netip"
 	"testing"
 )
@@ -108,9 +109,61 @@ func TestStatelessHandshakeV4RoundTrip(t *testing.T) {
 	if err != nil || !isHS || ack.PacketType != HandshakeAck {
 		t.Fatalf("Parse ack: isHS=%v pkt=%+v err=%v", isHS, ack, err)
 	}
+	if ack.Timestamp != -1.0 || ack.SecretID != 1 || ack.SentPacketCount != 0 {
+		t.Fatalf("unexpected ack fields (UE5 requires Timestamp=-1.0, SecretID=1, SentPacketCount=0): %+v", ack)
+	}
 	sSeq, cSeq := ack.InitialSequences()
 	if sSeq > PacketSeqMask || cSeq > PacketSeqMask {
 		t.Fatalf("invalid initial sequences: %d %d", sSeq, cSeq)
+	}
+}
+
+func TestStatelessHandshakeRealSwitchV1220Capture(t *testing.T) {
+	// Live InitialPacket captured from Minecraft Dungeons II (Switch v1.2.2.0, UE 5.6).
+	rawInit, err := hex.DecodeString(
+		"a4010280001c96154a00000000000000" +
+			"00000000000000000000000000000000" +
+			"0000000000000018e5aebc08e9a4f92f" +
+			"0a45095c01",
+	)
+	if err != nil {
+		t.Fatalf("decode hex: %v", err)
+	}
+	initPkt, isHS, err := ParseHandshakePacket(rawInit)
+	if err != nil || !isHS {
+		t.Fatalf("ParseHandshakePacket: isHS=%v err=%v", isHS, err)
+	}
+	if initPkt.SessionID != 0 || initPkt.ClientID != 1 || initPkt.MinVersion != 3 || initPkt.CurVersion != 4 ||
+		initPkt.PacketType != HandshakeInitialPacket || initPkt.SentPacketCount != 1 ||
+		initPkt.NetworkVersion != 2485857336 || initPkt.EngineNetworkFeatures != 0 {
+		t.Fatalf("unexpected Switch v1.2.2.0 init fields: %+v", initPkt)
+	}
+
+	hs := NewStatelessHandshake()
+	peer := netip.MustParseAddrPort("198.51.100.7:39211")
+	rawChal, verified, err := hs.Handle(peer, initPkt)
+	if err != nil || verified {
+		t.Fatalf("Handle init: verified=%v err=%v", verified, err)
+	}
+	chal, isHS, err := ParseHandshakePacket(rawChal)
+	if err != nil || !isHS || chal.PacketType != HandshakeChallenge || chal.Timestamp <= 0 {
+		t.Fatalf("Parse challenge: isHS=%v pkt=%+v err=%v", isHS, chal, err)
+	}
+
+	resp := *chal
+	resp.PacketType = HandshakeResponse
+	resp.SentPacketCount = 2
+	parsedResp, isHS, err := ParseHandshakePacket(resp.Marshal())
+	if err != nil || !isHS {
+		t.Fatalf("Parse resp: %v", err)
+	}
+	rawAck, verified, err := hs.Handle(peer, parsedResp)
+	if err != nil || !verified {
+		t.Fatalf("Handle resp: verified=%v err=%v", verified, err)
+	}
+	ack, isHS, err := ParseHandshakePacket(rawAck)
+	if err != nil || !isHS || ack.PacketType != HandshakeAck || ack.Timestamp != -1.0 || ack.SecretID != 1 {
+		t.Fatalf("Parse ack: isHS=%v pkt=%+v err=%v", isHS, ack, err)
 	}
 }
 

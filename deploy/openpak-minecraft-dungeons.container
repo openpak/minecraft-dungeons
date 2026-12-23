@@ -22,8 +22,8 @@ Environment=XBL_INTERNAL_URL=http://openpak-xbl:23513
 Environment=REWARDS_EVENTS_URL=http://openpak-rewards:20180
 Environment=DUNGEONS2_PUBLIC_HOST=vex.minecraftservices.com
 # Optional: enable the built-in hybrid clean-room UE 5.6 server + listen-server UDP relay:
-# PublishPort=23525-23529:23525-23529/udp
-# Environment=DUNGEONS2_GAME_SERVER_PUBLIC_IP=145.241.199.19 DUNGEONS2_GAME_SERVER_PORTS=23525-23529
+# PublishPort=22980-22989:22980-22989/udp
+# Environment=DUNGEONS2_GAME_SERVER_PUBLIC_IP=145.241.199.19 DUNGEONS2_GAME_SERVER_PORTS=22980-22989
 Environment=DUNGEONS_TURN_URLS=stun:turn.minecraftservices.com:3478,turn:turn.minecraftservices.com:3478
 # DUNGEONS_SIGNAL_HELLO=/app/fixtures/signal-hello.json once the credential frame is known.
 HealthCmd=["/dungeonsd","healthcheck"]

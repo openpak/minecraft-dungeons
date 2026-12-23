@@ -33,6 +33,7 @@ import (
 	sig "github.com/openpak/minecraft-dungeons/internal/signal"
 	"github.com/openpak/minecraft-dungeons/internal/spicewood"
 	"github.com/openpak/minecraft-dungeons/internal/spicewood/gameserver"
+	"github.com/openpak/minecraft-dungeons/internal/ue5"
 )
 
 var version = "dev"
@@ -148,7 +149,7 @@ func buildSpicewood(ctx context.Context, log *slog.Logger) (*spicewood.Handler, 
 
 	var broker *gameserver.Broker
 	if pubIP := strings.TrimSpace(os.Getenv("DUNGEONS2_GAME_SERVER_PUBLIC_IP")); pubIP != "" {
-		portMin, portMax, err := gameserver.ParsePortRange(env("DUNGEONS2_GAME_SERVER_PORTS", "23525-23529"))
+		portMin, portMax, err := gameserver.ParsePortRange(env("DUNGEONS2_GAME_SERVER_PORTS", "22980-22989"))
 		if err != nil {
 			store.Close()
 			return nil, nil, nil, err
@@ -160,7 +161,16 @@ func buildSpicewood(ctx context.Context, log *slog.Logger) (*spicewood.Handler, 
 					log.Info("ue5 handshake observed", "party", o.PartyID, "mode", o.Mode, "dir", o.Direction, "type", o.Handshake.PacketType.String(), "ver", o.Handshake.CurVersion, "netver", o.Handshake.NetworkVersion, "features", o.Handshake.EngineNetworkFeatures)
 					return
 				}
+				if len(o.ControlMsgs) == 0 && o.Direction == "c2s" && o.Header != nil {
+					log.Info("ue5 packet observed", "party", o.PartyID, "mode", o.Mode, "dir", o.Direction, "len", o.Bytes, "seq", o.Header.Seq, "ack", o.Header.AckedSeq, "bunches", o.BunchCount)
+					return
+				}
 				for _, cm := range o.ControlMsgs {
+					if cm.Type == ue5.NMTLogin && cm.Login != nil {
+						opts := ue5.ParseSpicewoodLoginURL(cm.Login.RequestURL)
+						log.Info("ue5 control observed", "party", o.PartyID, "mode", o.Mode, "dir", o.Direction, "msg", cm.Type.String(), "platform", opts.Platform, "tag_nodes", opts.NumGameplayTagNodes, "odt", opts.ODTCheck, "feature_check", opts.FeatureCheck, "splitscreen", opts.SplitscreenCount)
+						continue
+					}
 					log.Info("ue5 control observed", "party", o.PartyID, "mode", o.Mode, "dir", o.Direction, "msg", cm.Type.String())
 				}
 			}

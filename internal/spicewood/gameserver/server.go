@@ -145,7 +145,7 @@ func NewBroker(cfg Config) *Broker {
 	}
 }
 
-// ParsePortRange parses "23525-23529" or "23525" into (min, max).
+// ParsePortRange parses "22980-22989" or "22980" into (min, max).
 func ParsePortRange(spec string) (int, int, error) {
 	spec = strings.TrimSpace(spec)
 	if spec == "" {
@@ -616,6 +616,9 @@ func (s *session) handleCleanRoomPacket(addr netip.AddrPort, raw []byte) {
 		return
 	}
 	if err != nil {
+		if s.broker.cfg.Observer != nil {
+			s.broker.log.Info("ue5 packet framing error", "party", s.partyID, "peer", addr, "len", len(raw), "hex", hexPreview(raw), "err", err)
+		}
 		return
 	}
 

@@ -331,15 +331,15 @@ func (h *StatelessHandshake) Handle(addr netip.AddrPort, in *HandshakePacket) (r
 		out := &HandshakePacket{
 			SessionID:             in.SessionID,
 			ClientID:              in.ClientID,
-			RestartHandshake:      in.RestartHandshake,
+			RestartHandshake:      false,
 			MinVersion:            MinHandshakeVersion,
 			CurVersion:            in.CurVersion,
 			PacketType:            HandshakeAck,
-			SentPacketCount:       in.SentPacketCount,
+			SentPacketCount:       0,
 			NetworkVersion:        in.NetworkVersion,
 			EngineNetworkFeatures: in.EngineNetworkFeatures,
-			SecretID:              in.SecretID,
-			Timestamp:             in.Timestamp,
+			SecretID:              1,
+			Timestamp:             -1.0,
 			Cookie:                in.Cookie,
 		}
 		return out.Marshal(), true, nil
