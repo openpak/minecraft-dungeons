@@ -13,6 +13,10 @@ const (
 
 	MaxChSequence uint32 = 1024 // UE5 MAX_CHSEQUENCE (10 bits)
 	MaxChannels   uint32 = 10240
+	MaxPacket     uint32 = 1024          // UNetConnection::MaxPacket in Switch v1.2.2.0
+	MaxPacketBits uint32 = MaxPacket * 8 // 8192 (13-bit SerializeInt for BunchDataBits)
+
+	JitterClockUnset uint32 = 1023 // UE5 10-bit sentinel when jitter clock is unset
 )
 
 // CloseReason matches UE 5.6 EChannelCloseReason (4 bits).
@@ -29,12 +33,15 @@ const (
 // PacketHeader holds the UE 5.6 FNetPacketNotify header carried at the front
 // of every non-handshake gameplay packet (immediately after the 6-bit prefix).
 type PacketHeader struct {
-	SessionID uint8
-	ClientID  uint8
-	Seq       uint16 // 14-bit packet sequence
-	AckedSeq  uint16 // 14-bit last received peer sequence
-	History   uint64 // up to 64-bit ack bitmask (optional words)
-	HistWords uint8  // number of 32-bit history words (1..8)
+	SessionID          uint8
+	ClientID           uint8
+	Seq                uint16 // 14-bit packet sequence
+	AckedSeq           uint16 // 14-bit last received peer sequence
+	History            uint64 // up to 64-bit ack bitmask (optional words)
+	HistWords          uint8  // number of 32-bit history words (1..8)
+	HasJitterClock     bool
+	JitterClockTime    uint32 // 10-bit ms [0..999] or 1023 (unset)
+	HasServerFrameTime bool
 }
 
 // Bunch represents one UE 5.6 FInBunch / FOutBunch inside a gameplay packet.
@@ -62,6 +69,12 @@ type Bunch struct {
 func ParseGamePacket(raw []byte) (*PacketHeader, []*Bunch, error) {
 	r, err := NewPacketBitReader(raw)
 	if err != nil {
+		return nil, nil, err
+	}
+	// UE 5.6 gameplay packets carry two trailing termination '1' bits:
+	// the outer PacketHandler termination bit (stripped above) and the inner
+	// UNetConnection::LowLevelSend termination bit. Strip the inner bit.
+	if err := r.StripInnerTerminationBit(); err != nil {
 		return nil, nil, err
 	}
 	sessID, clientID, isHS, err := ParsePacketPrefix(r)
@@ -93,15 +106,45 @@ func ParseGamePacket(raw []byte) (*PacketHeader, []*Bunch, error) {
 		}
 	}
 
-	// Optional packet jitter / timestamp bit (UE 5.x bHasServerFrameTime).
-	// Read bunches until fewer than 8 bits remain.
+	// UE 5.6 UNetConnection::ReceivedPacket (0x2e643d8..0x2e64410):
+	//   1 bit bHasJitterClockTime; if 1 -> SerializeInt(JitterClockTime, 1024) (10 bits)
+	// Followed by ReadPacketInfo (0x2e63e6c):
+	//   1 bit bHasServerFrameTime (client->server is 0; server->client adds uint8 if 1).
+	var hasJitter bool
+	var jitterClock uint32
+	var hasServerFrameTime bool
+	if r.BitsLeft() >= 1 {
+		bj, err := r.ReadBit()
+		if err != nil {
+			return nil, nil, err
+		}
+		if bj != 0 {
+			hasJitter = true
+			jc, err := r.ReadInt(1024)
+			if err != nil {
+				return nil, nil, err
+			}
+			jitterClock = jc
+		}
+	}
+	if r.BitsLeft() >= 1 {
+		bf, err := r.ReadBit()
+		if err != nil {
+			return nil, nil, err
+		}
+		hasServerFrameTime = bf != 0
+	}
+
 	hdr := &PacketHeader{
-		SessionID: sessID,
-		ClientID:  clientID,
-		Seq:       seq,
-		AckedSeq:  ackedSeq,
-		History:   history,
-		HistWords: wordCount,
+		SessionID:          sessID,
+		ClientID:           clientID,
+		Seq:                seq,
+		AckedSeq:           ackedSeq,
+		History:            history,
+		HistWords:          wordCount,
+		HasJitterClock:     hasJitter,
+		JitterClockTime:    jitterClock,
+		HasServerFrameTime: hasServerFrameTime,
 	}
 
 	var bunches []*Bunch
@@ -223,7 +266,9 @@ func readBunch(r *BitReader) (*Bunch, error) {
 		}
 	}
 
-	dataBits, err := r.ReadIntPacked()
+	// UE 5.6 UNetConnection::ReceivedPacket (0x2e65910):
+	//   SerializeInt(BunchDataBits, MaxPacket * 8) -> 13 bits for MaxPacket=1024.
+	dataBits, err := r.ReadInt(MaxPacketBits)
 	if err != nil {
 		return nil, err
 	}
@@ -275,9 +320,20 @@ func MarshalGamePacket(hdr PacketHeader, bunches ...*Bunch) []byte {
 		}
 	}
 
+	// UE 5.6 JitterClockTime (bHasJitter=1, 10-bit clock or 1023 sentinel) + bHasServerFrameTime=0.
+	w.WriteBit(1)
+	jc := hdr.JitterClockTime
+	if !hdr.HasJitterClock {
+		jc = JitterClockUnset
+	}
+	w.WriteInt(jc, 1024)
+	w.WriteBit(0)
+
 	for _, b := range bunches {
 		writeBunch(w, b)
 	}
+	// Inner UNetConnection termination bit + outer PacketHandler termination bit.
+	w.AppendTerminationBit()
 	w.AppendTerminationBit()
 	return w.Bytes()
 }
@@ -366,7 +422,7 @@ func writeBunch(w *BitWriter, b *Bunch) {
 	if dataBits == 0 && len(b.Data) > 0 {
 		dataBits = len(b.Data) * 8
 	}
-	w.WriteIntPacked(uint32(dataBits))
+	w.WriteInt(uint32(dataBits), MaxPacketBits)
 	fullBytes := dataBits / 8
 	remBits := dataBits % 8
 	if fullBytes > 0 {
@@ -377,11 +433,12 @@ func writeBunch(w *BitWriter, b *Bunch) {
 	}
 }
 
-// UE5 hardcoded EName indices for standard channel names.
+// UE 5.6 hardcoded EName indices verified in UNetConnection::ReceivedPacket
+// (0x2e658cc -> 0xff Control, 0x2e658d4 -> 0x66 Actor, 0x2e65870 -> 0x100 Voice).
 const (
-	enameControl    uint32 = 301
-	enameActor      uint32 = 302
-	enameVoice      uint32 = 303
+	enameActor      uint32 = 102
+	enameControl    uint32 = 255
+	enameVoice      uint32 = 256
 	enameDataStream uint32 = 304
 )
 

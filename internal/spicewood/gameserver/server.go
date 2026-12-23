@@ -409,7 +409,10 @@ type cleanPeer struct {
 	state               peerState
 	outSeq              uint16
 	inSeq               uint16
+	inHistory           uint64
 	outChSeq            uint32
+	inChSeq             uint32
+	hasInChSeq          bool
 	challenge           string
 	asm                 *ue5.PartialAssembler
 	primaryUserID       string
@@ -600,9 +603,10 @@ func (s *session) handleCleanRoomPacket(addr netip.AddrPort, raw []byte) {
 				sessionID: hsPkt.SessionID,
 				clientID:  hsPkt.ClientID,
 				state:     peerHandshaked,
-				outSeq:    serverSeq,
-				inSeq:     clientSeq,
-				outChSeq:  1,
+				outSeq:    (serverSeq - 1) & ue5.PacketSeqMask,
+				inSeq:     (clientSeq - 1) & ue5.PacketSeqMask,
+				outChSeq:  (uint32(serverSeq) + 1) % ue5.MaxChSequence,
+				inChSeq:   uint32(clientSeq) % ue5.MaxChSequence,
 				asm:       ue5.NewPartialAssembler(),
 				netSpeed:  maxNetSpeed,
 				lastSeen:  time.Now(),
@@ -638,14 +642,49 @@ func (s *session) handleCleanRoomPacket(addr netip.AddrPort, raw []byte) {
 		s.mu.Unlock()
 		return
 	}
-	peer.inSeq = hdr.Seq
+	delta := (hdr.Seq - peer.inSeq) & ue5.PacketSeqMask
+	if delta > 0 && delta < 8192 {
+		if delta >= 64 {
+			peer.inHistory = 1
+		} else {
+			peer.inHistory = (peer.inHistory << uint(delta)) | 1
+		}
+		peer.inSeq = hdr.Seq
+	} else if delta == 0 {
+		peer.inHistory |= 1
+	} else {
+		// Out-of-order older packet within 64-packet window.
+		back := (peer.inSeq - hdr.Seq) & ue5.PacketSeqMask
+		if back < 64 {
+			peer.inHistory |= uint64(1) << uint(back)
+		}
+	}
 	peer.lastSeen = time.Now()
 	s.mu.Unlock()
 
 	var decoded []*ue5.DecodedControlMessage
+	replied := false
 	for _, b := range bunches {
+		if b.ChIndex == ue5.ChIndexControl && b.Reliable {
+			s.mu.Lock()
+			if peer.hasInChSeq {
+				chDelta := (b.ChSequence - peer.inChSeq) % ue5.MaxChSequence
+				if chDelta == 0 || chDelta >= ue5.MaxChSequence/2 {
+					s.mu.Unlock()
+					// Duplicate reliable control bunch; ack so peer stops retransmitting.
+					s.sendAck(peer)
+					replied = true
+					continue
+				}
+			}
+			peer.inChSeq = b.ChSequence
+			peer.hasInChSeq = true
+			s.mu.Unlock()
+		}
 		full, ready := peer.asm.Push(b)
 		if !ready {
+			s.sendAck(peer)
+			replied = true
 			continue
 		}
 		if full.ChIndex == ue5.ChIndexControl {
@@ -660,8 +699,10 @@ func (s *session) handleCleanRoomPacket(addr netip.AddrPort, raw []byte) {
 			}
 			decoded = append(decoded, msg)
 			s.handleControlMessage(peer, msg)
+			replied = true
 		}
 	}
+	_ = replied
 	s.observe("c2s", addr.String(), raw, false, nil, hdr, decoded, len(bunches))
 }
 
@@ -680,7 +721,7 @@ func (s *session) handleControlMessage(peer *cleanPeer, msg *ue5.DecodedControlM
 		s.mu.Unlock()
 
 		data, bits := ue5.EncodeChallenge(ue5.ChallengeMsg{Challenge: chal})
-		s.sendControl(peer, data, bits, true)
+		s.sendControl(peer, data, bits, false)
 
 	case ue5.NMTLogin:
 		if msg.Login == nil {
@@ -788,6 +829,10 @@ func (s *session) sendControl(peer *cleanPeer, data []byte, dataBits int, open b
 	peer.outSeq = (peer.outSeq + 1) & ue5.PacketSeqMask
 	seq := peer.outSeq
 	acked := peer.inSeq
+	hist := peer.inHistory
+	if hist == 0 {
+		hist = 1
+	}
 	chSeq := peer.outChSeq
 	peer.outChSeq = (peer.outChSeq + 1) % ue5.MaxChSequence
 	sessID := peer.sessionID
@@ -809,7 +854,7 @@ func (s *session) sendControl(peer *cleanPeer, data []byte, dataBits int, open b
 		ClientID:  clientID,
 		Seq:       seq,
 		AckedSeq:  acked,
-		History:   1,
+		History:   hist,
 		HistWords: 1,
 	}, b)
 	_, _ = s.conn.WriteToUDPAddrPort(raw, peer.addr)
@@ -821,6 +866,10 @@ func (s *session) sendAck(peer *cleanPeer) {
 	peer.outSeq = (peer.outSeq + 1) & ue5.PacketSeqMask
 	seq := peer.outSeq
 	acked := peer.inSeq
+	hist := peer.inHistory
+	if hist == 0 {
+		hist = 1
+	}
 	sessID := peer.sessionID
 	clientID := peer.clientID
 	s.mu.Unlock()
@@ -830,7 +879,7 @@ func (s *session) sendAck(peer *cleanPeer) {
 		ClientID:  clientID,
 		Seq:       seq,
 		AckedSeq:  acked,
-		History:   1,
+		History:   hist,
 		HistWords: 1,
 	})
 	_, _ = s.conn.WriteToUDPAddrPort(raw, peer.addr)

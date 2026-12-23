@@ -237,3 +237,48 @@ func TestGamePacketControlAndPartialReassembly(t *testing.T) {
 		t.Fatalf("unexpected SpicewoodLoginOptions: %+v", opts)
 	}
 }
+
+func TestParseRealSwitchV1220HelloAndKeepalive(t *testing.T) {
+	// Live 30-byte NMT_Hello captured from Switch v1.2.2.0 right after HandshakeAck.
+	rawHello, err := hex.DecodeString("0484a11d24000000c0ff4d0078f05f000c0004e0b0ac500200000000000c")
+	if err != nil {
+		t.Fatalf("decode hello hex: %v", err)
+	}
+	hdr, bunches, err := ParseGamePacket(rawHello)
+	if err != nil {
+		t.Fatalf("ParseGamePacket(hello): %v", err)
+	}
+	if hdr.SessionID != 0 || hdr.ClientID != 1 || hdr.Seq != 0x241d || hdr.AckedSeq != 0x2861 ||
+		!hdr.HasJitterClock || hdr.JitterClockTime != 1023 || hdr.HasServerFrameTime {
+		t.Fatalf("unexpected hello header: %+v", hdr)
+	}
+	if len(bunches) != 1 {
+		t.Fatalf("expected 1 bunch, got %d", len(bunches))
+	}
+	b := bunches[0]
+	if !b.Control || !b.Open || b.Close || !b.Reliable || b.ChIndex != ChIndexControl ||
+		b.ChSequence != 30 || b.ChName != "Control" || b.DataBits != 96 {
+		t.Fatalf("unexpected hello bunch: %+v", b)
+	}
+	msg, err := DecodeControlMessage(b.Data, b.DataBits)
+	if err != nil || msg.Type != NMTHello || msg.Hello == nil {
+		t.Fatalf("DecodeControlMessage(hello): msg=%+v err=%v", msg, err)
+	}
+	if msg.Hello.IsLittleEndian != 1 || msg.Hello.RemoteNetworkVersion != 2485857336 ||
+		msg.Hello.EncryptionToken != "" || msg.Hello.RemoteNetworkFeatures != 0 {
+		t.Fatalf("unexpected NMT_Hello payload: %+v", msg.Hello)
+	}
+
+	// Live 11-byte keepalive captured from Switch v1.2.2.0 226ms later.
+	rawKeep, err := hex.DecodeString("0484a11e2400000040e30d")
+	if err != nil {
+		t.Fatalf("decode keepalive hex: %v", err)
+	}
+	khdr, kbunches, err := ParseGamePacket(rawKeep)
+	if err != nil {
+		t.Fatalf("ParseGamePacket(keepalive): %v", err)
+	}
+	if khdr.Seq != 0x241e || khdr.AckedSeq != 0x2861 || !khdr.HasJitterClock || khdr.JitterClockTime != 966 || len(kbunches) != 0 {
+		t.Fatalf("unexpected keepalive: hdr=%+v bunches=%d", khdr, len(kbunches))
+	}
+}

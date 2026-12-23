@@ -200,6 +200,18 @@ func (r *BitReader) NumBits() int   { return r.numBits }
 func (r *BitReader) BitsLeft() int  { return r.numBits - r.pos }
 func (r *BitReader) BytesLeft() int { return r.BitsLeft() / 8 }
 
+// StripInnerTerminationBit trims the inner UNetConnection trailing '1' bit
+// (seeking backwards from numBits-1 for the last set bit, up to 8 bits).
+func (r *BitReader) StripInnerTerminationBit() error {
+	for i := r.numBits - 1; i >= r.pos && i >= r.numBits-8; i-- {
+		if (r.buf[i>>3]>>uint(i&7))&1 != 0 {
+			r.numBits = i
+			return nil
+		}
+	}
+	return errors.New("ue5: missing inner packet termination bit")
+}
+
 // ReadBit reads one bit.
 func (r *BitReader) ReadBit() (uint8, error) {
 	if r.pos >= r.numBits {
