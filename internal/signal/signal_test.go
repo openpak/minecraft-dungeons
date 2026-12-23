@@ -250,6 +250,10 @@ func TestDisconnectOwnershipAndReconnect(t *testing.T) {
 	// Same id can now reconnect cleanly.
 	second := dial(t, srv, "/ws/3333")
 	defer second.c.Close()
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && r.Live() != 1 {
+		time.Sleep(15 * time.Millisecond)
+	}
 	if r.Live() != 1 {
 		t.Fatalf("expected 1 live socket after reconnect, got %d", r.Live())
 	}
