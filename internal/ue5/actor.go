@@ -356,27 +356,36 @@ type NewActorParams struct {
 	HasVelocity    bool
 	Velocity       Vec3
 	// Optional OnActorChannelOpen tail (e.g. 5 bytes for APlayerController::OnActorChannelOpen,
-	// or 105-bit ADungeonsBaseCharacter::OnActorChannelOpen via BuildDungeonsCharacterChannelOpenTail).
+	// or ADungeonsBaseCharacter::OnActorChannelOpen via BuildDungeonsCharacterChannelOpenTail).
 	// When ChannelOpenTailBits > 0, exactly that many bits are written; otherwise full bytes of ChannelOpenTail.
 	ChannelOpenTail     []byte
 	ChannelOpenTailBits int
 }
 
-// BuildDungeonsCharacterChannelOpenTail encodes the exact 105-bit payload read
-// by ADungeonsBaseCharacter::OnActorChannelOpen (Switch v1.2.2.0 0x54abf8c,
-// inherited by APlayerCharacter / BP_PlayerCharacter_C):
-//   - FName field_950 via UPackageMap::StaticSerializeName (0x33d224):
-//     bHardcoded=1 (1 bit) + SerializeIntPacked(0) (8 bits) -> NAME_None
+// BuildDungeonsCharacterChannelOpenTail encodes the payload read by
+// ADungeonsBaseCharacter::OnActorChannelOpen (Switch v1.2.2.0 0x54abf8c,
+// inherited by APlayerCharacter / BP_AlexCharacter_C):
+//   - FName field_950 (definition row tag, e.g. "SW.Player") via
+//     UPackageMap::StaticSerializeName (0x33d224): when non-empty,
+//     bHardcoded=0 + FString + int32(0); when empty, bHardcoded=1 +
+//     SerializeIntPacked(0) (NAME_None). When non-None, OnActorChannelOpen
+//     invokes sub_45f8cf0 to apply the DT_PlayerDefinition row (attaching
+//     client components such as BP_CustomInputMappingComponent_C, traits,
+//     attributes, and abilities).
 //   - uint64 field_958 (64 bits = 0)
 //   - TArray<UObject*> Count via 0x337550 (int32 = 0, 32 bits)
 // Without this tail, OnActorChannelOpen consumes the initial RepLayout block
 // and corrupts Hero replication (leaving LocalRole=ROLE_SimulatedProxy).
-func BuildDungeonsCharacterChannelOpenTail() ([]byte, int) {
-	w := NewBitWriter(128)
-	w.WriteBit(1)        // bHardcoded = 1 (0x33d224)
-	w.WriteIntPacked(0)  // EName::NAME_None = 0 -> field_950 = NAME_None
-	w.WriteUint64(0)     // field_958 = 0
-	w.WriteInt32(0)      // TArray<UObject*>.Num = 0 (0x337550)
+func BuildDungeonsCharacterChannelOpenTail(definitionTag string) ([]byte, int) {
+	w := NewBitWriter(256)
+	if definitionTag == "" {
+		w.WriteBit(1)       // bHardcoded = 1 (0x33d224)
+		w.WriteIntPacked(0) // EName::NAME_None = 0 -> field_950 = NAME_None
+	} else {
+		w.WriteFName(definitionTag) // bHardcoded = 0 + FString + int32(0)
+	}
+	w.WriteUint64(0) // field_958 = 0
+	w.WriteInt32(0)  // TArray<UObject*>.Num = 0 (0x337550)
 	return w.Bytes(), w.NumBits()
 }
 

@@ -106,10 +106,25 @@ func TestWriteNewActorHeaderWithLocationAndTail(t *testing.T) {
 }
 
 func TestDungeonsCharacterChannelOpenTailLayout(t *testing.T) {
-	tail, tailBits := BuildDungeonsCharacterChannelOpenTail()
-	if tailBits != 105 {
-		t.Fatalf("tailBits = %d, want 105", tailBits)
+	// Empty definitionTag encodes NAME_None (1 + 8 + 64 + 32 = 105 bits).
+	noneTail, noneTailBits := BuildDungeonsCharacterChannelOpenTail("")
+	if noneTailBits != 105 {
+		t.Fatalf("noneTailBits = %d, want 105", noneTailBits)
 	}
+	nr := NewBitReader(noneTail, noneTailBits)
+	if n, err := nr.ReadFName(); err != nil || n != "" {
+		t.Fatalf("NAME_None FName mismatch: name=%q err=%v", n, err)
+	}
+	if v, err := nr.ReadBits(64); err != nil || v != 0 {
+		t.Fatalf("NAME_None field_958 mismatch: %#x err=%v", v, err)
+	}
+	if c, err := nr.ReadInt32(); err != nil || c != 0 || nr.BitsLeft() != 0 {
+		t.Fatalf("NAME_None count mismatch: %d err=%v left=%d", c, err, nr.BitsLeft())
+	}
+
+	// Non-empty definitionTag ("SW.Player") encodes bHardcoded=0 + FString + int32(0),
+	// followed by uint64(0) and int32(0), keeping the Actor RepLayout aligned.
+	tail, tailBits := BuildDungeonsCharacterChannelOpenTail("SW.Player")
 
 	heroRep := NewRepWriter()
 	heroRep.WriteBool(RepActorReplicateMovement, true)
@@ -126,7 +141,7 @@ func TestDungeonsCharacterChannelOpenTailLayout(t *testing.T) {
 		ArchetypeGUID:       21,
 		LevelGUID:           0,
 		HasLocation:         true,
-		Location:            Vec3{X: -267120, Y: -12790, Z: 6292},
+		Location:            Vec3{X: -267120, Y: -12790, Z: 6392},
 		ChannelOpenTail:     tail,
 		ChannelOpenTailBits: tailBits,
 	}, repData, repBits)
@@ -142,7 +157,7 @@ func TestDungeonsCharacterChannelOpenTailLayout(t *testing.T) {
 	hasLoc, _ := r.ReadBit()
 	useQuant, _ := r.ReadBit()
 	loc, err := ReadPackedVector(r, 10.0)
-	if err != nil || hasLoc != 1 || useQuant != 1 || loc.X != -267120 || loc.Y != -12790 || loc.Z != 6292 {
+	if err != nil || hasLoc != 1 || useQuant != 1 || loc.X != -267120 || loc.Y != -12790 || loc.Z != 6392 {
 		t.Fatalf("Location mismatch: err=%v hasLoc=%d quant=%d loc=%+v", err, hasLoc, useQuant, loc)
 	}
 	_, _ = r.ReadBit() // rot
@@ -150,9 +165,9 @@ func TestDungeonsCharacterChannelOpenTailLayout(t *testing.T) {
 	_, _ = r.ReadBit() // vel
 
 	// ADungeonsBaseCharacter::OnActorChannelOpen (0x54abf8c):
-	// FName (bHardcoded=1 + IntPacked(0)), uint64(0), int32(0).
+	// FName ("SW.Player"), uint64(0), int32(0).
 	name, err := r.ReadFName()
-	if err != nil || name != "" {
+	if err != nil || name != "SW.Player" {
 		t.Fatalf("OnActorChannelOpen FName mismatch: name=%q err=%v", name, err)
 	}
 	f958, err := r.ReadBits(64)

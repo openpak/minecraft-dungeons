@@ -37,6 +37,10 @@ const (
 
 	// Native GameplayTags monitored on the locally-controlled Hero's
 	// USWAbilitySystemComponent (sub_36649a0 replaces '_' with '.' on registration):
+	// - SW.Player: DT_PlayerDefinition row name sent in
+	//   ADungeonsBaseCharacter::OnActorChannelOpen (0x54abf8c) field_950 so
+	//   sub_45f8cf0 attaches ClientComponents (including
+	//   BP_CustomInputMappingComponent_C) and initializes traits/attributes/abilities.
 	// - SW.State.TransitionScreenRequested: toggling 1 -> 0 drives
 	//   UTransitionScreenComponent (0x551ec3c) -> WorldTransitionEnd ->
 	//   SWUIViewport::RemoveLoadingScreen (0x47e5490).
@@ -46,6 +50,7 @@ const (
 	// - SW.State.Movement.Immovable (g_90d6ba0): toggling 1 -> 0 triggers
 	//   APlayerCharacter::UpdateInputStateFromTagChange (0x54bfd94) to emit
 	//   SW.StateTree.Event.EnableAllInput (g_90d6938) on PC->InputStateMachine.
+	tagPlayerDefinition          = "SW.Player"
 	tagTransitionScreenRequested = "SW.State.TransitionScreenRequested"
 	tagLifeAlive                 = "SW.State.Life.Alive"
 	tagMovementImmovable         = "SW.State.Movement.Immovable"
@@ -76,8 +81,8 @@ var staticNetGUIDDefs = map[uint64]ue5.NetGUIDExport{
 	guidCDOBasePlayerState:      {GUID: guidCDOBasePlayerState, OuterGUID: guidPkgSWPlayerState, Path: "Default__BasePlayerState"},
 	guidPkgPCBP:                 {GUID: guidPkgPCBP, OuterGUID: 0, Path: "/Game/GameModes/Ingame/BP_GameplayPlayerController"},
 	guidCDOPCBP:                 {GUID: guidCDOPCBP, OuterGUID: guidPkgPCBP, Path: "Default__BP_GameplayPlayerController_C"},
-	guidPkgHeroBP:               {GUID: guidPkgHeroBP, OuterGUID: 0, Path: "/Game/Actors/Characters/Player/BP_PlayerCharacter"},
-	guidCDOHeroBP:               {GUID: guidCDOHeroBP, OuterGUID: guidPkgHeroBP, Path: "Default__BP_PlayerCharacter_C"},
+	guidPkgHeroBP:               {GUID: guidPkgHeroBP, OuterGUID: 0, Path: "/Game/Actors/Characters/Player/Alex/BP_AlexCharacter"},
+	guidCDOHeroBP:               {GUID: guidCDOHeroBP, OuterGUID: guidPkgHeroBP, Path: "Default__BP_AlexCharacter_C"},
 	guidClassATRMovement:        {GUID: guidClassATRMovement, OuterGUID: guidPkgSpicewoodGAS, Path: "ATR_Movement"},
 }
 
@@ -303,7 +308,8 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 		ChannelOpenTail: []byte{0, 0, 0, 0, 0}, // APlayerController::OnActorChannelOpen (0x30396d0): uint8 NetPlayerIndex=0 + uint32 (EngineNetVer 42 >= 41)
 	}, pcData, pcBits))
 
-	// Build & send 4: BP_PlayerCharacter_C (Hero)
+	// Build & send 4: BP_AlexCharacter_C (Hero, concrete subclass of BP_PlayerCharacter_C
+	// referenced by ADungeonsGameMode 0x549bd18 and DT_PlayerDefinition.json).
 	// Note: AActor::ReplicatedMovement is COND_SimulatedOrPhysics in UE 5.6
 	// and is omitted on the owning AutonomousProxy Hero (NewActorParams already
 	// places the Hero at spawnPos); sending it with a mismatched
@@ -317,7 +323,7 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	heroRep.WriteObjectGUID(ue5.RepPawnController, pcGUID)
 	heroRep.WriteUint8(ue5.RepCharacterReplicatedMovementMode, ue5.MoveModeWalking)
 	heroData, heroBits := heroRep.Finish()
-	heroTail, heroTailBits := ue5.BuildDungeonsCharacterChannelOpenTail()
+	heroTail, heroTailBits := ue5.BuildDungeonsCharacterChannelOpenTail(tagPlayerDefinition)
 	s.sendBunch(peer, ue5.BuildActorOpenBunch(heroCh, heroSeq, heroExports, ue5.NewActorParams{
 		ActorGUID:           heroGUID,
 		ArchetypeGUID:       guidCDOHeroBP,
@@ -337,10 +343,12 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	// Build & send 6: APlayerController::ClientRestart(heroGUID) RPC
 	s.sendBunch(peer, ue5.BuildClientRestartBunch(pcCh, pcRestartSeq, heroGUID))
 
-	// Build & send 7: Bind BP_PlayerCharacter_C.AbilitySystem subobject OwnerActor & AvatarActor.
-	// Do NOT overwrite SpawnedAttributes: BP_PlayerCharacter_C creates its own client
-	// attribute sets (ATR_Health, ATR_Movement, etc.) and replacing SpawnedAttributes
-	// wipes ATR_Health (black HUD heart).
+	// Build & send 7: Bind BP_AlexCharacter_C.AbilitySystem subobject OwnerActor &
+	// AvatarActor and seed SW.State.Life.Alive so BeginPlay / IsAllowedToPerformAction
+	// see the Hero as alive immediately on spawn.
+	// Do NOT overwrite SpawnedAttributes: ADungeonsBaseCharacter creates its own
+	// client attribute sets (ATR_Health, ATR_Movement, etc.) and replacing
+	// SpawnedAttributes wipes ATR_Health (black HUD heart).
 	ascExports := []ue5.NetGUIDExport{{
 		GUID:      heroASCGUID,
 		OuterGUID: heroGUID,
@@ -349,6 +357,7 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	ascInit := ue5.NewRepWriter()
 	ascInit.WriteObjectGUID(ue5.RepASCOwnerActor, heroGUID)
 	ascInit.WriteObjectGUID(ue5.RepASCAvatarActor, heroGUID)
+	ascInit.WriteMinimalReplicationTagCountMap(ue5.RepASCReplicatedLooseTags, []string{tagLifeAlive})
 	ascData, ascBits := ascInit.Finish()
 	s.sendBunch(peer, ue5.BuildSubobjectUpdateBunch(heroCh, heroASCSeq, ascExports, heroASCGUID, ascData, ascBits))
 
@@ -430,7 +439,7 @@ func (s *session) replicateRemotePlayer(dst, src *cleanPeer) {
 		Rotation:       rot,
 	})
 	heroData, heroBits := heroRep.Finish()
-	heroTail, heroTailBits := ue5.BuildDungeonsCharacterChannelOpenTail()
+	heroTail, heroTailBits := ue5.BuildDungeonsCharacterChannelOpenTail(tagPlayerDefinition)
 	s.sendBunch(dst, ue5.BuildActorOpenBunch(heroCh, heroSeq, heroExports, ue5.NewActorParams{
 		ActorGUID:           heroGUID,
 		ArchetypeGUID:       guidCDOHeroBP,
