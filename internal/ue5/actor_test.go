@@ -368,3 +368,48 @@ func TestSubobjectMinimalReplicationTagCountMapLayout(t *testing.T) {
 			chk, h, cnt, fast, dyn, hard, tag, num, term, r.BitsLeft())
 	}
 }
+
+func TestParseRealSwitchV1220TransitionScreenSubobjectRPC(t *testing.T) {
+	// Real Switch v1.2.2.0 ch=7 chSeq=230 (245 bits): inline-exported unmapped
+	// stably-named subobject "TransitionScreen" (GUID=1, Flags=0x05, Outer=8,
+	// Checksum=0x20d38905) invoking ServerSetAllInitialTransitionsCompleted(true).
+	raw, _ := hex.DecodeString("0814404400000050c985b9cda5d1a5bdb94d8dc99595b90114244e83582c10")
+	blocks, err := ParseActorContentBlocks(raw, 245, false)
+	if err != nil {
+		t.Fatalf("ParseActorContentBlocks: %v", err)
+	}
+	if len(blocks) != 1 {
+		t.Fatalf("expected 1 block, got %d", len(blocks))
+	}
+	blk := blocks[0]
+	if blk.HasRepLayout || blk.IsActor || blk.SubobjectGUID != 1 || blk.SubobjectOuterGUID != 8 ||
+		blk.SubobjectPath != "TransitionScreen" || blk.PayloadBits != 11 {
+		t.Fatalf("unexpected subobject block: %+v", blk)
+	}
+}
+
+func TestParseRealSwitchV1220HeroMenuRPCs(t *testing.T) {
+	// Live Switch v1.2.2.0 ch=7 Hero RPCs: Server_PlayerInMenu (0x34) and
+	// Server_PlayerOutMenu (0x36), 14-bit blocks (6-bit FieldNetIndex + 8-bit ParamBits=0).
+	for _, tc := range []struct {
+		hexStr  string
+		wantIdx uint32
+	}{
+		{"3400", RPCHeroServerPlayerInMenu},
+		{"3600", RPCHeroServerPlayerOutMenu},
+	} {
+		raw, _ := hex.DecodeString(tc.hexStr)
+		rpc, err := ParseActorRPC(ActorContentBlock{
+			HasRepLayout: false,
+			IsActor:      true,
+			Payload:      raw,
+			PayloadBits:  14,
+		}, HeroMaxNetFieldIndex)
+		if err != nil {
+			t.Fatalf("ParseActorRPC(%s): %v", tc.hexStr, err)
+		}
+		if rpc.FieldNetIndex != tc.wantIdx || rpc.ParamBits != 0 {
+			t.Fatalf("ParseActorRPC(%s): got idx=%d paramBits=%d want idx=%d", tc.hexStr, rpc.FieldNetIndex, rpc.ParamBits, tc.wantIdx)
+		}
+	}
+}

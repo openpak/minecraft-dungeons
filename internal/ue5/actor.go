@@ -85,8 +85,17 @@ const (
 	RPCServerSetSpectatorLocation          uint32 = 80 // APlayerController::ServerSetSpectatorLocation
 	RPCServerShortTimeout                  uint32 = 82 // APlayerController::ServerShortTimeout
 	RPCServerUpdateCamera                  uint32 = 86 // APlayerController::ServerUpdateCamera
-	RPCServerUpdateMultipleLevelsVis       uint32 = 88 // APlayerController::ServerUpdateMultipleLevelsVisibility
+	RPCServerUpdateMultipleLevelsVis       uint32 = 88  // APlayerController::ServerUpdateMultipleLevelsVisibility
 	RPCServerSetNetConnectionSpeed         uint32 = 107 // AGameplayPlayerController::ServerSetNetConnectionSpeed(int32)
+
+	// BP_PlayerCharacter_C FClassNetCache RPC field indices (verified against
+	// live Switch v1.2.2.0 ch=7 captures: 14-bit blocks 0x3400 and 0x3600 =
+	// 6-bit FieldNetIndex + 8-bit ParamBits=0 -> MaxNetFieldIndex <= 64).
+	HeroMaxNetFieldIndex uint32 = 64
+
+	RPCHeroServerPlayerInMenu      uint32 = 52 // APlayerCharacter::Server_PlayerInMenu() (0x34)
+	RPCHeroServerPlayerOutDialogue uint32 = 53 // APlayerCharacter::Server_PlayerOutDialogue() (0x35)
+	RPCHeroServerPlayerOutMenu     uint32 = 54 // APlayerCharacter::Server_PlayerOutMenu() (0x36)
 )
 
 // NetGUIDExportFlags matches UE 5.6 FNetGUIDCache::InternalLoadObject (0x2eb1d3c).
@@ -278,11 +287,51 @@ func writePayloadBits(w *BitWriter, payload []byte, payloadBits int) {
 // ActorContentBlock represents one decoded UActorChannel content block from an
 // incoming client->server ActorChannel bunch.
 type ActorContentBlock struct {
-	HasRepLayout  bool
-	IsActor       bool
-	SubobjectGUID uint64
-	Payload       []byte
-	PayloadBits   int
+	HasRepLayout       bool
+	IsActor            bool
+	SubobjectGUID      uint64
+	SubobjectOuterGUID uint64
+	SubobjectPath      string
+	Payload            []byte
+	PayloadBits        int
+}
+
+// readInlineNetGUIDObject decodes UPackageMapClient::InternalLoadObject on a
+// client->server content block header. When GUID == 1 (FNetworkGUID::GetDefault),
+// the client inline-exports an unmapped stably-named subobject with ExportFlags,
+// OuterGUID (recursively if OuterGUID == 1, bare if already mapped), Path, and
+// optional 32-bit network checksum.
+func readInlineNetGUIDObject(r *BitReader, depth int) (guid, outerGUID uint64, path string, err error) {
+	if depth > 8 {
+		return 0, 0, "", ErrBitUnderflow
+	}
+	guid, err = r.ReadIntPacked64()
+	if err != nil {
+		return 0, 0, "", err
+	}
+	if guid != 1 {
+		return guid, 0, "", nil
+	}
+	flags, err := r.ReadUint8()
+	if err != nil {
+		return 0, 0, "", err
+	}
+	if flags&ExportFlagHasPath != 0 {
+		outerGUID, _, _, err = readInlineNetGUIDObject(r, depth+1)
+		if err != nil {
+			return 0, 0, "", err
+		}
+		path, err = r.ReadFString()
+		if err != nil {
+			return 0, 0, "", err
+		}
+	}
+	if flags&ExportFlagHasNetworkChecksum != 0 {
+		if _, err := r.ReadUint32(); err != nil {
+			return 0, 0, "", err
+		}
+	}
+	return guid, outerGUID, path, nil
 }
 
 // ParseActorContentBlocks parses one or more UActorChannel content blocks from
@@ -352,13 +401,18 @@ func ParseActorContentBlocks(data []byte, dataBits int, hasPackageMapExports boo
 			IsActor:      isActor != 0,
 		}
 		if !blk.IsActor {
-			// Client->server subobject content block header (0x2b23f8c: when !Connection->IsServer(),
-			// WriteContentBlockHeader writes only SubObjectGUID without bStablyNamed).
-			guid, err := r.ReadIntPacked64()
+			// Client->server subobject content block header (0x2b23f8c): when
+			// !Connection->IsServer(), WriteContentBlockHeader calls
+			// SerializeObject(SubObject) without bStablyNamed. Unmapped stably-named
+			// subobjects (e.g. TransitionScreen, CharMoveComp) serialize GUID=1
+			// followed by ExportFlags + OuterGUID + Path + optional checksum.
+			guid, outerGUID, subPath, err := readInlineNetGUIDObject(r, 0)
 			if err != nil {
 				return blocks, err
 			}
 			blk.SubobjectGUID = guid
+			blk.SubobjectOuterGUID = outerGUID
+			blk.SubobjectPath = subPath
 		}
 		payloadBits, err := r.ReadIntPacked()
 		if err != nil {

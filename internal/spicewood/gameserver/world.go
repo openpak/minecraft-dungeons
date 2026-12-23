@@ -31,11 +31,16 @@ const (
 	// Periodic GameState world-time update interval (also serves as keepalive).
 	worldTickInterval = 2 * time.Second
 
-	// Native GameplayTag monitored by UTransitionScreenComponent (0x551e930..0x551ec3c):
-	// sub_36649a0 replaces '_' with '.' when registering SW_State_TransitionScreenRequested
-	// -> "SW.State.TransitionScreenRequested". Toggling 1 -> 0 on the locally-controlled
-	// Hero's USWAbilitySystemComponent drives WorldTransitionEnd -> SWUIViewport::RemoveLoadingScreen.
+	// Native GameplayTags monitored on the locally-controlled Hero's
+	// USWAbilitySystemComponent (sub_36649a0 replaces '_' with '.' on registration):
+	// - SW.State.TransitionScreenRequested: toggling 1 -> 0 drives
+	//   UTransitionScreenComponent (0x551ec3c) -> WorldTransitionEnd ->
+	//   SWUIViewport::RemoveLoadingScreen (0x47e5490).
+	// - SW.State.Life.Alive (0x4640940 -> g_90d6b50): required by
+	//   APlayerCharacter::IsAllowedToPerformAction (0x54c368c -> sub_4597444)
+	//   so gameplay movement, rolling, melee, and artifact actions are allowed.
 	tagTransitionScreenRequested = "SW.State.TransitionScreenRequested"
+	tagLifeAlive                 = "SW.State.Life.Alive"
 )
 
 var staticNetGUIDDefs = map[uint64]ue5.NetGUIDExport{
@@ -444,17 +449,18 @@ func (s *session) triggerTransitionDismiss(peer *cleanPeer) {
 	uid := peer.primaryUserID
 	s.mu.Unlock()
 
-	// Step 1: Add SW_State_TransitionScreenRequested (count=1) so
-	// UTransitionScreenComponent sets field_d0 = 1.
+	// Step 1: Add SW.State.Life.Alive + SW.State.TransitionScreenRequested so
+	// UTransitionScreenComponent sets field_d0 = 1 while marking Hero alive.
 	addRep := ue5.NewRepWriter()
-	addRep.WriteMinimalReplicationTagCountMap(ue5.RepASCReplicatedLooseTags, []string{tagTransitionScreenRequested})
+	addRep.WriteMinimalReplicationTagCountMap(ue5.RepASCReplicatedLooseTags, []string{tagLifeAlive, tagTransitionScreenRequested})
 	addData, addBits := addRep.Finish()
 	s.sendBunch(peer, ue5.BuildSubobjectUpdateBunch(heroCh, addSeq, nil, ascGUID, addData, addBits))
 
 	s.broker.log.Info("spicewood transition screen tag added (1 -> 0 pending)",
 		"party", s.partyID, "user", uid, "heroCh", heroCh, "ascGUID", ascGUID)
 
-	// Step 2: 300ms later, clear ReplicatedLooseTags (count=0) to trigger WorldTransitionEnd.
+	// Step 2: 300ms later, clear SW.State.TransitionScreenRequested (keeping
+	// SW.State.Life.Alive active) to trigger WorldTransitionEnd and enable input.
 	time.AfterFunc(300*time.Millisecond, func() {
 		select {
 		case <-s.stopCh:
@@ -471,11 +477,11 @@ func (s *session) triggerTransitionDismiss(peer *cleanPeer) {
 		s.mu.Unlock()
 
 		clearRep := ue5.NewRepWriter()
-		clearRep.WriteMinimalReplicationTagCountMap(ue5.RepASCReplicatedLooseTags, nil)
+		clearRep.WriteMinimalReplicationTagCountMap(ue5.RepASCReplicatedLooseTags, []string{tagLifeAlive})
 		clearData, clearBits := clearRep.Finish()
 		s.sendBunch(peer, ue5.BuildSubobjectUpdateBunch(ch, clearSeq, nil, ascGUID, clearData, clearBits))
 
-		s.broker.log.Info("spicewood transition screen tag cleared (WorldTransitionEnd)",
+		s.broker.log.Info("spicewood transition screen tag cleared (WorldTransitionEnd, Life.Alive active)",
 			"party", s.partyID, "user", uid, "heroCh", ch, "ascGUID", ascGUID)
 	})
 }
@@ -486,6 +492,7 @@ func (s *session) handleActorBunch(peer *cleanPeer, b *ue5.Bunch) {
 	s.mu.Lock()
 	actorGUID := peer.actorGUIDByCh[b.ChIndex]
 	pcGUID := peer.controllerGUID
+	heroGUID := peer.heroGUID
 	uid := peer.primaryUserID
 	s.mu.Unlock()
 
@@ -512,15 +519,62 @@ func (s *session) handleActorBunch(peer *cleanPeer, b *ue5.Bunch) {
 				continue
 			}
 		}
+		if actorGUID == heroGUID && !blk.HasRepLayout {
+			if blk.IsActor {
+				if rpc, rpcErr := ue5.ParseActorRPC(blk, ue5.HeroMaxNetFieldIndex); rpcErr == nil {
+					s.handleHeroRPC(peer, rpc)
+					continue
+				}
+			} else {
+				s.handleHeroSubobjectRPC(peer, blk)
+				continue
+			}
+		}
 		if s.broker.cfg.Observer != nil {
 			s.broker.log.Info("ue5 actor content block c2s",
 				"party", s.partyID, "ch", b.ChIndex, "actorGUID", actorGUID,
 				"idx", i, "hasRep", blk.HasRepLayout, "isActor", blk.IsActor,
-				"subGUID", blk.SubobjectGUID, "bits", blk.PayloadBits,
-				"hex", hexPreview(blk.Payload), "ascii", asciiPreview(blk.Payload, 180))
+				"subGUID", blk.SubobjectGUID, "subPath", blk.SubobjectPath,
+				"bits", blk.PayloadBits, "hex", hexPreview(blk.Payload),
+				"ascii", asciiPreview(blk.Payload, 180))
 		}
 	}
 	s.sendAck(peer)
+}
+
+func (s *session) handleHeroRPC(peer *cleanPeer, rpc ue5.ActorRPC) {
+	switch rpc.FieldNetIndex {
+	case ue5.RPCHeroServerPlayerInMenu:
+		s.broker.log.Debug("ue5 hero rpc Server_PlayerInMenu", "party", s.partyID)
+	case ue5.RPCHeroServerPlayerOutDialogue:
+		s.broker.log.Debug("ue5 hero rpc Server_PlayerOutDialogue", "party", s.partyID)
+	case ue5.RPCHeroServerPlayerOutMenu:
+		s.broker.log.Debug("ue5 hero rpc Server_PlayerOutMenu", "party", s.partyID)
+	default:
+		if s.broker.cfg.Observer != nil {
+			s.broker.log.Info("ue5 hero rpc c2s",
+				"party", s.partyID, "fieldIdx", rpc.FieldNetIndex,
+				"paramBits", rpc.ParamBits, "hex", hexPreview(rpc.ParamPayload))
+		}
+	}
+}
+
+func (s *session) handleHeroSubobjectRPC(peer *cleanPeer, blk ue5.ActorContentBlock) {
+	switch blk.SubobjectPath {
+	case "TransitionScreen":
+		s.broker.log.Info("spicewood player completed initial transitions",
+			"party", s.partyID, "outerGUID", blk.SubobjectOuterGUID, "payloadBits", blk.PayloadBits)
+	case "CharMoveComp":
+		s.broker.log.Debug("ue5 hero CharMoveComp rpc c2s",
+			"party", s.partyID, "payloadBits", blk.PayloadBits)
+	default:
+		if s.broker.cfg.Observer != nil {
+			s.broker.log.Info("ue5 hero subobject rpc c2s",
+				"party", s.partyID, "subGUID", blk.SubobjectGUID,
+				"outerGUID", blk.SubobjectOuterGUID, "subPath", blk.SubobjectPath,
+				"payloadBits", blk.PayloadBits, "hex", hexPreview(blk.Payload))
+		}
+	}
 }
 
 func (s *session) handlePlayerControllerRPC(peer *cleanPeer, rpc ue5.ActorRPC) {
