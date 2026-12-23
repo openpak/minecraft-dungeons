@@ -55,6 +55,19 @@ const (
 	RepPawnPlayerState       uint32 = 18
 	RepPawnController        uint32 = 19
 
+	// ACharacter (inherits APawn 1..19; FBasedMovementInfo has no custom NetSerializer
+	// and expands into 8 handles 20..27; verified from main.elf 0x8b1fd50..0x8b1fe90).
+	RepCharacterReplicatedMovementMode uint32 = 34
+
+	// UE 5.6 EMovementMode values for ACharacter::ReplicatedMovementMode.
+	MoveModeNone       uint8 = 0
+	MoveModeWalking    uint8 = 1
+	MoveModeNavWalking uint8 = 2
+	MoveModeFalling    uint8 = 3
+	MoveModeSwimming   uint8 = 4
+	MoveModeFlying     uint8 = 5
+	MoveModeCustom     uint8 = 6
+
 	// UActorComponent (handles 1..2; bIsActive=1, bReplicates=2 sorted by offset 0xb8 + name).
 	RepComponentIsActive   uint32 = 1
 	RepComponentReplicates uint32 = 2
@@ -89,13 +102,19 @@ const (
 	RPCServerSetNetConnectionSpeed         uint32 = 107 // AGameplayPlayerController::ServerSetNetConnectionSpeed(int32)
 
 	// BP_PlayerCharacter_C FClassNetCache RPC field indices (verified against
-	// live Switch v1.2.2.0 ch=7 captures: 14-bit blocks 0x3400 and 0x3600 =
-	// 6-bit FieldNetIndex + 8-bit ParamBits=0 -> MaxNetFieldIndex <= 64).
+	// main.elf FuncMap hierarchy + live Switch v1.2.2.0 ch=7 captures:
+	// AActor=10, APawn=4, ACharacter=11 props + 17 RPCs (25..41),
+	// ADungeonsBaseCharacter=2 props + 3 RPCs (42..46),
+	// APlayerCharacter=4 props + 5 RPCs (47..55); 6-bit FieldNetIndex -> Max=64).
 	HeroMaxNetFieldIndex uint32 = 64
 
-	RPCHeroServerPlayerInMenu      uint32 = 52 // APlayerCharacter::Server_PlayerInMenu() (0x34)
-	RPCHeroServerPlayerOutDialogue uint32 = 53 // APlayerCharacter::Server_PlayerOutDialogue() (0x35)
-	RPCHeroServerPlayerOutMenu     uint32 = 54 // APlayerCharacter::Server_PlayerOutMenu() (0x36)
+	RPCHeroClientAckGoodMove        uint32 = 25 // ACharacter::ClientAckGoodMove(float TimeStamp)
+	RPCHeroClientMoveResponsePacked uint32 = 32 // ACharacter::ClientMoveResponsePacked
+	RPCHeroServerMovePacked         uint32 = 41 // ACharacter::ServerMovePacked(FCharacterServerMovePackedBits)
+	RPCHeroServerPlayerInMenu       uint32 = 52 // APlayerCharacter::Server_PlayerInMenu() (0x34)
+	RPCHeroServerPlayerOutDialogue  uint32 = 53 // APlayerCharacter::Server_PlayerOutDialogue() (0x35)
+	RPCHeroServerPlayerOutMenu      uint32 = 54 // APlayerCharacter::Server_PlayerOutMenu() (0x36)
+	RPCHeroSetReadyToPlayInternal   uint32 = 55 // APlayerCharacter::SetReadyToPlayInternal()
 )
 
 // NetGUIDExportFlags matches UE 5.6 FNetGUIDCache::InternalLoadObject (0x2eb1d3c).
@@ -171,6 +190,143 @@ func WriteNetGUIDExports(w *BitWriter, exports []NetGUIDExport) {
 // Vec3 is a 64-bit UE 5 Large World Coordinates vector.
 type Vec3 struct {
 	X, Y, Z float64
+}
+
+// Rotator is a UE 5 Euler rotation in degrees.
+type Rotator struct {
+	Pitch, Yaw, Roll float64
+}
+
+// RepMovement models UE 5.6 FRepMovement (AActor::ReplicatedMovement, handle 12,
+// verified against FRepMovement::NetSerialize at 0x2bb73d0).
+type RepMovement struct {
+	Location       Vec3
+	LinearVelocity Vec3
+	Rotation       Rotator
+}
+
+// ReadPackedVector decodes UE 5.6 ReadPackedVector<Scale> (verified against
+// 0x2bb7250, 0x27108e0 <10>, and 0x2710ab0 <100> for EngineNetVer 42 >= 23).
+func ReadPackedVector(r *BitReader, scale float64) (Vec3, error) {
+	flags, err := r.ReadInt(0x80)
+	if err != nil {
+		return Vec3{}, err
+	}
+	bits := int(flags & 0x3f)
+	highFlag := flags >= 0x40
+	if bits == 0 {
+		if highFlag {
+			x, err := r.ReadFloat64()
+			if err != nil {
+				return Vec3{}, err
+			}
+			y, err := r.ReadFloat64()
+			if err != nil {
+				return Vec3{}, err
+			}
+			z, err := r.ReadFloat64()
+			if err != nil {
+				return Vec3{}, err
+			}
+			return Vec3{X: x, Y: y, Z: z}, nil
+		}
+		xb, err := r.ReadUint32()
+		if err != nil {
+			return Vec3{}, err
+		}
+		yb, err := r.ReadUint32()
+		if err != nil {
+			return Vec3{}, err
+		}
+		zb, err := r.ReadUint32()
+		if err != nil {
+			return Vec3{}, err
+		}
+		return Vec3{
+			X: float64(math.Float32frombits(xb)),
+			Y: float64(math.Float32frombits(yb)),
+			Z: float64(math.Float32frombits(zb)),
+		}, nil
+	}
+	readSigned := func() (int64, error) {
+		raw, err := r.ReadBits(bits)
+		if err != nil {
+			return 0, err
+		}
+		if bits < 64 && (raw&(uint64(1)<<uint(bits-1))) != 0 {
+			raw |= ^uint64(0) << uint(bits)
+		}
+		return int64(raw), nil
+	}
+	xi, err := readSigned()
+	if err != nil {
+		return Vec3{}, err
+	}
+	yi, err := readSigned()
+	if err != nil {
+		return Vec3{}, err
+	}
+	zi, err := readSigned()
+	if err != nil {
+		return Vec3{}, err
+	}
+	v := Vec3{X: float64(xi), Y: float64(yi), Z: float64(zi)}
+	if highFlag && scale > 0 {
+		inv := 1.0 / scale
+		v.X *= inv
+		v.Y *= inv
+		v.Z *= inv
+	}
+	return v, nil
+}
+
+// WriteRotatorCompressedByte serializes FRotator::SerializeCompressed (0x164c88),
+// used by FRepMovement when RotationQuantizationLevel == ByteComponents (0).
+func WriteRotatorCompressedByte(w *BitWriter, rot Rotator) {
+	writeComp := func(deg float64) {
+		b := uint8(int64(math.Floor(deg*256.0/360.0+0.5)) & 0xff)
+		if b != 0 {
+			w.WriteBit(1)
+			w.WriteUint8(b)
+		} else {
+			w.WriteBit(0)
+		}
+	}
+	writeComp(rot.Pitch)
+	writeComp(rot.Yaw)
+	writeComp(rot.Roll)
+}
+
+// ReadRotatorCompressedShort decodes FRotator::SerializeCompressedShort (0x164ef0,
+// called by FRotator::NetSerialize at 0x1651a4).
+func ReadRotatorCompressedShort(r *BitReader) (Rotator, error) {
+	readComp := func() (float64, error) {
+		nonZero, err := r.ReadBit()
+		if err != nil {
+			return 0, err
+		}
+		if nonZero == 0 {
+			return 0, nil
+		}
+		u, err := r.ReadUint16()
+		if err != nil {
+			return 0, err
+		}
+		return float64(u) * (360.0 / 65536.0), nil
+	}
+	p, err := readComp()
+	if err != nil {
+		return Rotator{}, err
+	}
+	y, err := readComp()
+	if err != nil {
+		return Rotator{}, err
+	}
+	ro, err := readComp()
+	if err != nil {
+		return Rotator{}, err
+	}
+	return Rotator{Pitch: p, Yaw: y, Roll: ro}, nil
 }
 
 // NewActorParams configures UPackageMapClient::SerializeNewActor (0x2eb26c0).
@@ -476,9 +632,25 @@ func (rw *RepWriter) WriteObjectGUID(handle uint32, guid uint64) {
 	rw.w.WriteIntPacked64(guid)
 }
 
+func (rw *RepWriter) WriteUint8(handle uint32, v uint8) {
+	rw.w.WriteIntPacked(handle)
+	rw.w.WriteUint8(v)
+}
+
 func (rw *RepWriter) WriteInt32(handle uint32, v int32) {
 	rw.w.WriteIntPacked(handle)
 	rw.w.WriteInt32(v)
+}
+
+// WriteRepMovement serializes AActor::ReplicatedMovement (handle 12, verified
+// against FRepMovement::NetSerialize at 0x2bb73d0 for EngineNetVer 42 >= 35).
+func (rw *RepWriter) WriteRepMovement(handle uint32, m RepMovement) {
+	rw.w.WriteIntPacked(handle)
+	rw.w.WriteBits(0, 4) // bSimulatedPhysicSleep=0, bRepPhysics=0, bRepServerFrame=0, bRepServerPhysicsHandle=0
+	WritePackedVectorLWC(rw.w, m.Location)
+	WriteRotatorCompressedByte(rw.w, m.Rotation)
+	WritePackedVectorLWC(rw.w, m.LinearVelocity)
+	rw.w.WriteBit(0) // bRepAcceleration = 0 (EngineNetVer >= 35)
 }
 
 func (rw *RepWriter) WriteFloat32(handle uint32, v float32) {
@@ -515,6 +687,31 @@ func (w *BitWriter) WriteFName(name string) {
 	w.WriteBit(0) // bHardcoded = 0
 	w.WriteFString(name)
 	w.WriteInt32(0) // Number = 0
+}
+
+// ReadFName decodes UE 5.6 UPackageMap::SerializeName.
+func (r *BitReader) ReadFName() (string, error) {
+	bHardcoded, err := r.ReadBit()
+	if err != nil {
+		return "", err
+	}
+	if bHardcoded != 0 {
+		if _, err := r.ReadIntPacked(); err != nil {
+			return "", err
+		}
+		if _, err := r.ReadInt32(); err != nil {
+			return "", err
+		}
+		return "", nil
+	}
+	name, err := r.ReadFString()
+	if err != nil {
+		return "", err
+	}
+	if _, err := r.ReadInt32(); err != nil {
+		return "", err
+	}
+	return name, nil
 }
 
 // WriteGameplayTag serializes an FGameplayTag using UE 5.6 FGameplayTag::NetSerialize_Packed
@@ -606,6 +803,142 @@ func BuildActorRPCBunch(chIndex, chSeq uint32, reliable bool, fieldNetIndex, max
 		ChName:     "Actor",
 		Data:       w.Bytes(),
 		DataBits:   w.NumBits(),
+	}
+}
+
+// ServerMoveData holds the decoded NewMoveData from ACharacter::ServerMovePacked
+// (verified against FCharacterServerMovePackedBits::NetSerialize 0x26c3504,
+// FCharacterNetworkMoveDataContainer::Serialize 0x29e3b88, and
+// FCharacterNetworkMoveData::Serialize 0x29e3dbc).
+type ServerMoveData struct {
+	TimeStamp           float32
+	Acceleration        Vec3
+	Location            Vec3
+	ControlRotation     Rotator
+	CompressedMoveFlags uint8
+	MovementBaseGUID    uint64
+	MovementMode        uint8
+}
+
+// ParseServerMovePacked decodes the RPC parameter payload of
+// ACharacter::ServerMovePacked (FieldNetIndex=41 on BP_PlayerCharacter_C).
+func ParseServerMovePacked(paramPayload []byte, paramBits int) (ServerMoveData, error) {
+	r := NewBitReader(paramPayload, paramBits)
+	hasParam, err := r.ReadBit()
+	if err != nil {
+		return ServerMoveData{}, err
+	}
+	if hasParam == 0 {
+		return ServerMoveData{}, nil
+	}
+	numBits, err := r.ReadIntPacked()
+	if err != nil {
+		return ServerMoveData{}, err
+	}
+	if int(numBits) > r.BitsLeft() || numBits == 0 {
+		return ServerMoveData{}, ErrBitUnderflow
+	}
+	bw := NewBitWriter(int(numBits))
+	rem := int(numBits)
+	for rem >= 8 {
+		by, err := r.ReadUint8()
+		if err != nil {
+			return ServerMoveData{}, err
+		}
+		bw.WriteUint8(by)
+		rem -= 8
+	}
+	if rem > 0 {
+		bits, err := r.ReadBits(rem)
+		if err != nil {
+			return ServerMoveData{}, err
+		}
+		bw.WriteBits(bits, rem)
+	}
+	ir := NewBitReader(bw.Bytes(), int(numBits))
+	tsBits, err := ir.ReadUint32()
+	if err != nil {
+		return ServerMoveData{}, err
+	}
+	accel, err := ReadPackedVector(ir, 10.0)
+	if err != nil {
+		return ServerMoveData{}, err
+	}
+	loc, err := ReadPackedVector(ir, 100.0)
+	if err != nil {
+		return ServerMoveData{}, err
+	}
+	rot, err := ReadRotatorCompressedShort(ir)
+	if err != nil {
+		return ServerMoveData{}, err
+	}
+	var moveFlags uint8
+	if b, err := ir.ReadBit(); err != nil {
+		return ServerMoveData{}, err
+	} else if b != 0 {
+		moveFlags, err = ir.ReadUint8()
+		if err != nil {
+			return ServerMoveData{}, err
+		}
+	}
+	var baseGUID uint64
+	if b, err := ir.ReadBit(); err != nil {
+		return ServerMoveData{}, err
+	} else if b != 0 {
+		baseGUID, err = ir.ReadIntPacked64()
+		if err != nil {
+			return ServerMoveData{}, err
+		}
+	}
+	if b, err := ir.ReadBit(); err != nil {
+		return ServerMoveData{}, err
+	} else if b != 0 {
+		if _, err := ir.ReadFName(); err != nil {
+			return ServerMoveData{}, err
+		}
+	}
+	moveMode := MoveModeWalking
+	if b, err := ir.ReadBit(); err != nil {
+		return ServerMoveData{}, err
+	} else if b != 0 {
+		moveMode, err = ir.ReadUint8()
+		if err != nil {
+			return ServerMoveData{}, err
+		}
+	}
+	return ServerMoveData{
+		TimeStamp:           math.Float32frombits(tsBits),
+		Acceleration:        accel,
+		Location:            loc,
+		ControlRotation:     rot,
+		CompressedMoveFlags: moveFlags,
+		MovementBaseGUID:    baseGUID,
+		MovementMode:        moveMode,
+	}, nil
+}
+
+// BuildClientAckGoodMoveBunch builds an unreliable ACharacter::ClientAckGoodMove(float TimeStamp)
+// RPC bunch (FieldNetIndex=25 on BP_PlayerCharacter_C) so the client frees its
+// SavedMoves buffer cleanly while walking.
+func BuildClientAckGoodMoveBunch(chIndex uint32, timeStamp float32) *Bunch {
+	pw := NewBitWriter(40)
+	pw.WriteBit(1) // param 0 non-default
+	pw.WriteUint32(math.Float32bits(timeStamp))
+	return BuildActorRPCBunch(chIndex, 0, false, RPCHeroClientAckGoodMove, HeroMaxNetFieldIndex, pw.Bytes(), pw.NumBits())
+}
+
+// BuildActorUnreliableUpdateBunch builds an unreliable ActorChannel RepLayout
+// update bunch (used for high-frequency ReplicatedMovement replication to
+// simulated proxies without stalling reliable channel sequences).
+func BuildActorUnreliableUpdateBunch(chIndex uint32, repData []byte, repBits int) *Bunch {
+	w := NewBitWriter(repBits + 32)
+	WriteActorContentBlock(w, true, repData, repBits)
+	return &Bunch{
+		Reliable: false,
+		ChIndex:  chIndex,
+		ChName:   "Actor",
+		Data:     w.Bytes(),
+		DataBits: w.NumBits(),
 	}
 }
 

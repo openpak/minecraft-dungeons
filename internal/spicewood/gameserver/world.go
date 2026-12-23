@@ -31,6 +31,9 @@ const (
 	// Periodic GameState world-time update interval (also serves as keepalive).
 	worldTickInterval = 2 * time.Second
 
+	// Minimum interval between ReplicatedMovement broadcasts per moving peer (~20Hz).
+	moveBroadcastInterval = 50 * time.Millisecond
+
 	// Native GameplayTags monitored on the locally-controlled Hero's
 	// USWAbilitySystemComponent (sub_36649a0 replaces '_' with '.' on registration):
 	// - SW.State.TransitionScreenRequested: toggling 1 -> 0 drives
@@ -39,9 +42,19 @@ const (
 	// - SW.State.Life.Alive (0x4640940 -> g_90d6b50): required by
 	//   APlayerCharacter::IsAllowedToPerformAction (0x54c368c -> sub_4597444)
 	//   so gameplay movement, rolling, melee, and artifact actions are allowed.
+	// - SW.State.Movement.Immovable (g_90d6ba0): toggling 1 -> 0 triggers
+	//   APlayerCharacter::UpdateInputStateFromTagChange (0x54bfd94) to emit
+	//   SW.StateTree.Event.EnableAllInput (g_90d6938) on PC->InputStateMachine.
 	tagTransitionScreenRequested = "SW.State.TransitionScreenRequested"
 	tagLifeAlive                 = "SW.State.Life.Alive"
+	tagMovementImmovable         = "SW.State.Movement.Immovable"
 )
+
+// defaultOverworldSpawn is TeleportPointActor_CampStart (SW.TeleportPoint.Camp.Start,
+// AreaTag=SW.Area.Camp, Level=Overworld) extracted from DT_WorldTeleportPoints.json.
+var defaultOverworldSpawn = ue5.Vec3{X: -267120, Y: -12790, Z: 6292}
+
+const defaultOverworldYaw = 130.0
 
 var staticNetGUIDDefs = map[uint64]ue5.NetGUIDExport{
 	guidPkgSpicewoodGAS:         {GUID: guidPkgSpicewoodGAS, OuterGUID: 0, Path: "/Script/SpicewoodGAS"},
@@ -172,7 +185,13 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	// Odd static NetGUID for BP_PlayerCharacter_C's stably-named default subobject
 	// "AbilitySystem" (USWAbilitySystemComponent, created in ADungeonsBaseCharacter 0x542a3a0).
 	peer.heroASCGUID = uint64(101 + slot*2)
-	peer.spawnPos = ue5.Vec3{X: float64(slot) * 150, Y: 0, Z: 200}
+	peer.spawnPos = ue5.Vec3{
+		X: defaultOverworldSpawn.X + float64(slot)*150,
+		Y: defaultOverworldSpawn.Y,
+		Z: defaultOverworldSpawn.Z,
+	}
+	peer.heroRot = ue5.Rotator{Yaw: defaultOverworldYaw}
+	peer.heroMoveMode = ue5.MoveModeWalking
 	if peer.displayName == "" {
 		peer.displayName = s.resolveDisplayName(peer.primaryUserID, peer.partyUserID)
 	}
@@ -274,10 +293,15 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	heroRep := ue5.NewRepWriter()
 	heroRep.WriteBool(ue5.RepActorReplicateMovement, true)
 	heroRep.WriteRole(ue5.RepActorRemoteRole, ue5.RoleAutonomousProxy)
+	heroRep.WriteRepMovement(ue5.RepActorReplicatedMovement, ue5.RepMovement{
+		Location: pos,
+		Rotation: ue5.Rotator{Yaw: defaultOverworldYaw},
+	})
 	heroRep.WriteObjectGUID(ue5.RepActorOwner, pcGUID)
 	heroRep.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
 	heroRep.WriteObjectGUID(ue5.RepPawnPlayerState, psGUID)
 	heroRep.WriteObjectGUID(ue5.RepPawnController, pcGUID)
+	heroRep.WriteUint8(ue5.RepCharacterReplicatedMovementMode, ue5.MoveModeWalking)
 	heroData, heroBits := heroRep.Finish()
 	s.sendBunch(peer, ue5.BuildActorOpenBunch(heroCh, heroSeq, heroExports, ue5.NewActorParams{
 		ActorGUID:     heroGUID,
@@ -341,6 +365,12 @@ func (s *session) replicateRemotePlayer(dst, src *cleanPeer) {
 	uid := src.primaryUserID
 	name := src.displayName
 	pos := src.spawnPos
+	vel := src.heroVel
+	rot := src.heroRot
+	moveMode := src.heroMoveMode
+	if moveMode == 0 {
+		moveMode = ue5.MoveModeWalking
+	}
 
 	psCh := dst.allocActorChannelLocked(psGUID)
 	psSeq := dst.nextChSeqLocked(psCh)
@@ -369,8 +399,14 @@ func (s *session) replicateRemotePlayer(dst, src *cleanPeer) {
 	heroRep := ue5.NewRepWriter()
 	heroRep.WriteBool(ue5.RepActorReplicateMovement, true)
 	heroRep.WriteRole(ue5.RepActorRemoteRole, ue5.RoleSimulatedProxy)
+	heroRep.WriteRepMovement(ue5.RepActorReplicatedMovement, ue5.RepMovement{
+		Location:       pos,
+		LinearVelocity: vel,
+		Rotation:       rot,
+	})
 	heroRep.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
 	heroRep.WriteObjectGUID(ue5.RepPawnPlayerState, psGUID)
+	heroRep.WriteUint8(ue5.RepCharacterReplicatedMovementMode, moveMode)
 	heroData, heroBits := heroRep.Finish()
 	s.sendBunch(dst, ue5.BuildActorOpenBunch(heroCh, heroSeq, heroExports, ue5.NewActorParams{
 		ActorGUID:     heroGUID,
@@ -449,18 +485,24 @@ func (s *session) triggerTransitionDismiss(peer *cleanPeer) {
 	uid := peer.primaryUserID
 	s.mu.Unlock()
 
-	// Step 1: Add SW.State.Life.Alive + SW.State.TransitionScreenRequested so
-	// UTransitionScreenComponent sets field_d0 = 1 while marking Hero alive.
+	// Step 1: Add SW.State.Life.Alive + SW.State.TransitionScreenRequested +
+	// SW.State.Movement.Immovable so UTransitionScreenComponent sets field_d0=1
+	// and APlayerCharacter::UpdateInputStateFromTagChange sees a 1 -> 0 edge.
 	addRep := ue5.NewRepWriter()
-	addRep.WriteMinimalReplicationTagCountMap(ue5.RepASCReplicatedLooseTags, []string{tagLifeAlive, tagTransitionScreenRequested})
+	addRep.WriteMinimalReplicationTagCountMap(ue5.RepASCReplicatedLooseTags, []string{
+		tagLifeAlive,
+		tagTransitionScreenRequested,
+		tagMovementImmovable,
+	})
 	addData, addBits := addRep.Finish()
 	s.sendBunch(peer, ue5.BuildSubobjectUpdateBunch(heroCh, addSeq, nil, ascGUID, addData, addBits))
 
-	s.broker.log.Info("spicewood transition screen tag added (1 -> 0 pending)",
+	s.broker.log.Info("spicewood transition & immovable tags added (1 -> 0 pending)",
 		"party", s.partyID, "user", uid, "heroCh", heroCh, "ascGUID", ascGUID)
 
-	// Step 2: 300ms later, clear SW.State.TransitionScreenRequested (keeping
-	// SW.State.Life.Alive active) to trigger WorldTransitionEnd and enable input.
+	// Step 2: 300ms later, clear SW.State.TransitionScreenRequested and
+	// SW.State.Movement.Immovable (keeping SW.State.Life.Alive active) to fire
+	// WorldTransitionEnd AND SW.StateTree.Event.EnableAllInput on PC->InputStateMachine.
 	time.AfterFunc(300*time.Millisecond, func() {
 		select {
 		case <-s.stopCh:
@@ -481,7 +523,7 @@ func (s *session) triggerTransitionDismiss(peer *cleanPeer) {
 		clearData, clearBits := clearRep.Finish()
 		s.sendBunch(peer, ue5.BuildSubobjectUpdateBunch(ch, clearSeq, nil, ascGUID, clearData, clearBits))
 
-		s.broker.log.Info("spicewood transition screen tag cleared (WorldTransitionEnd, Life.Alive active)",
+		s.broker.log.Info("spicewood transition & immovable tags cleared (WorldTransitionEnd + EnableAllInput, Life.Alive active)",
 			"party", s.partyID, "user", uid, "heroCh", ch, "ascGUID", ascGUID)
 	})
 }
@@ -544,17 +586,105 @@ func (s *session) handleActorBunch(peer *cleanPeer, b *ue5.Bunch) {
 
 func (s *session) handleHeroRPC(peer *cleanPeer, rpc ue5.ActorRPC) {
 	switch rpc.FieldNetIndex {
+	case ue5.RPCHeroServerMovePacked:
+		s.handleServerMovePacked(peer, rpc)
 	case ue5.RPCHeroServerPlayerInMenu:
 		s.broker.log.Debug("ue5 hero rpc Server_PlayerInMenu", "party", s.partyID)
 	case ue5.RPCHeroServerPlayerOutDialogue:
 		s.broker.log.Debug("ue5 hero rpc Server_PlayerOutDialogue", "party", s.partyID)
 	case ue5.RPCHeroServerPlayerOutMenu:
 		s.broker.log.Debug("ue5 hero rpc Server_PlayerOutMenu", "party", s.partyID)
+	case ue5.RPCHeroSetReadyToPlayInternal:
+		s.broker.log.Info("ue5 hero rpc SetReadyToPlayInternal", "party", s.partyID, "paramBits", rpc.ParamBits)
 	default:
 		if s.broker.cfg.Observer != nil {
 			s.broker.log.Info("ue5 hero rpc c2s",
 				"party", s.partyID, "fieldIdx", rpc.FieldNetIndex,
 				"paramBits", rpc.ParamBits, "hex", hexPreview(rpc.ParamPayload))
+		}
+	}
+}
+
+func (s *session) handleServerMovePacked(peer *cleanPeer, rpc ue5.ActorRPC) {
+	mv, err := ue5.ParseServerMovePacked(rpc.ParamPayload, rpc.ParamBits)
+	if err != nil {
+		if s.broker.cfg.Observer != nil {
+			s.broker.log.Info("ue5 hero ServerMovePacked parse error",
+				"party", s.partyID, "paramBits", rpc.ParamBits, "hex", hexPreview(rpc.ParamPayload), "err", err)
+		}
+		return
+	}
+
+	now := time.Now()
+	s.mu.Lock()
+	prevPos := peer.spawnPos
+	prevTS := peer.lastMoveTS
+	prevMode := peer.heroMoveMode
+	dt := float64(mv.TimeStamp - prevTS)
+	var vel ue5.Vec3
+	if peer.moveCount > 0 && dt > 0.001 && dt < 2.0 {
+		vel = ue5.Vec3{
+			X: (mv.Location.X - prevPos.X) / dt,
+			Y: (mv.Location.Y - prevPos.Y) / dt,
+			Z: (mv.Location.Z - prevPos.Z) / dt,
+		}
+	}
+	peer.spawnPos = mv.Location
+	peer.heroRot = mv.ControlRotation
+	peer.heroVel = vel
+	peer.heroMoveMode = mv.MovementMode
+	peer.lastMoveTS = mv.TimeStamp
+	peer.moveCount++
+	moveCount := peer.moveCount
+	heroCh := peer.actorChByGUID[peer.heroGUID]
+	heroGUID := peer.heroGUID
+	uid := peer.primaryUserID
+
+	shouldBroadcast := moveCount == 1 || mv.MovementMode != prevMode || now.Sub(peer.lastMoveBroadcast) >= moveBroadcastInterval
+	var targets []struct {
+		peer *cleanPeer
+		ch   uint32
+	}
+	if shouldBroadcast {
+		peer.lastMoveBroadcast = now
+		for _, other := range s.peers {
+			if other == peer || !other.worldSpawned {
+				continue
+			}
+			if ch, ok := other.actorChByGUID[heroGUID]; ok {
+				targets = append(targets, struct {
+					peer *cleanPeer
+					ch   uint32
+				}{peer: other, ch: ch})
+			}
+		}
+	}
+	s.mu.Unlock()
+
+	if moveCount == 1 || moveCount%30 == 0 || s.broker.cfg.Observer != nil {
+		s.broker.log.Info("spicewood hero ServerMovePacked",
+			"party", s.partyID, "user", uid, "count", moveCount,
+			"ts", mv.TimeStamp, "x", mv.Location.X, "y", mv.Location.Y, "z", mv.Location.Z,
+			"yaw", mv.ControlRotation.Yaw, "mode", mv.MovementMode)
+	}
+
+	// Ack good move so client frees its SavedMoves ring buffer.
+	if heroCh != 0 {
+		s.sendBunch(peer, ue5.BuildClientAckGoodMoveBunch(heroCh, mv.TimeStamp))
+	}
+
+	// Replicate movement to other party members' simulated proxy channels.
+	if len(targets) > 0 {
+		rw := ue5.NewRepWriter()
+		rw.WriteRepMovement(ue5.RepActorReplicatedMovement, ue5.RepMovement{
+			Location:       mv.Location,
+			LinearVelocity: vel,
+			Rotation:       mv.ControlRotation,
+		})
+		rw.WriteUint8(ue5.RepCharacterReplicatedMovementMode, mv.MovementMode)
+		repData, repBits := rw.Finish()
+		for _, t := range targets {
+			s.sendBunch(t.peer, ue5.BuildActorUnreliableUpdateBunch(t.ch, repData, repBits))
 		}
 	}
 }
@@ -621,8 +751,14 @@ func (s *session) handlePlayerControllerRPC(peer *cleanPeer, rpc ue5.ActorRPC) {
 		s.broker.log.Debug("ue5 pc rpc ServerUpdateCamera", "party", s.partyID, "paramBits", rpc.ParamBits)
 
 	case ue5.RPCServerUpdateMultipleLevelsVis:
-		s.broker.log.Info("ue5 pc rpc ServerUpdateMultipleLevelsVisibility",
-			"party", s.partyID, "paramBits", rpc.ParamBits)
+		if s.broker.cfg.Observer != nil {
+			s.broker.log.Info("ue5 pc rpc ServerUpdateMultipleLevelsVisibility",
+				"party", s.partyID, "paramBits", rpc.ParamBits,
+				"ascii", asciiPreview(rpc.ParamPayload, 220))
+		} else {
+			s.broker.log.Info("ue5 pc rpc ServerUpdateMultipleLevelsVisibility",
+				"party", s.partyID, "paramBits", rpc.ParamBits)
+		}
 
 	default:
 		if s.broker.cfg.Observer != nil {

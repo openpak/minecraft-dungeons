@@ -413,3 +413,127 @@ func TestParseRealSwitchV1220HeroMenuRPCs(t *testing.T) {
 		}
 	}
 }
+
+func TestReadPackedVectorQuantizedAndLWC(t *testing.T) {
+	// Full LWC float64 path (Flags=0x40 -> Bits=0, bUseDoubles=1).
+	w := NewBitWriter(256)
+	WritePackedVectorLWC(w, Vec3{X: -267120.5, Y: -12790.25, Z: 6292.0})
+	r := NewBitReader(w.Bytes(), w.NumBits())
+	got, err := ReadPackedVector(r, 100.0)
+	if err != nil {
+		t.Fatalf("ReadPackedVector LWC: %v", err)
+	}
+	if got.X != -267120.5 || got.Y != -12790.25 || got.Z != 6292.0 || r.BitsLeft() != 0 {
+		t.Fatalf("ReadPackedVector LWC mismatch: got=%+v left=%d", got, r.BitsLeft())
+	}
+
+	// Quantized signed integer path (scale=100, Bits=26, Flags=26|0x40=0x5a).
+	w2 := NewBitWriter(128)
+	w2.WriteInt(0x40|26, 0x80)
+	// X=-26712000 (int64 two's complement 26-bit), Y=-1279000, Z=629200
+	qx, qy, qz := int64(-26712000), int64(-1279000), int64(629200)
+	w2.WriteBits(uint64(qx)&((1<<26)-1), 26)
+	w2.WriteBits(uint64(qy)&((1<<26)-1), 26)
+	w2.WriteBits(uint64(qz)&((1<<26)-1), 26)
+	r2 := NewBitReader(w2.Bytes(), w2.NumBits())
+	got2, err := ReadPackedVector(r2, 100.0)
+	if err != nil {
+		t.Fatalf("ReadPackedVector quantized: %v", err)
+	}
+	if math.Abs(got2.X+267120.0) > 0.02 || math.Abs(got2.Y+12790.0) > 0.02 || math.Abs(got2.Z-6292.0) > 0.02 {
+		t.Fatalf("ReadPackedVector quantized mismatch: got=%+v", got2)
+	}
+}
+
+func TestWriteRepMovementAndParseServerMovePacked(t *testing.T) {
+	// 1. RepMovement round-trip check against FRepMovement::NetSerialize (0x2bb73d0).
+	rw := NewRepWriter()
+	rw.WriteRepMovement(RepActorReplicatedMovement, RepMovement{
+		Location:       Vec3{X: -267120, Y: -12790, Z: 6292},
+		LinearVelocity: Vec3{X: 350, Y: -120, Z: 0},
+		Rotation:       Rotator{Pitch: 0, Yaw: 130, Roll: 0},
+	})
+	rw.WriteUint8(RepCharacterReplicatedMovementMode, MoveModeWalking)
+	repBytes, repBits := rw.Finish()
+
+	r := NewBitReader(repBytes, repBits)
+	chk, _ := r.ReadBit()
+	h, _ := r.ReadIntPacked()
+	flags, _ := r.ReadBits(4)
+	loc, err := ReadPackedVector(r, 1.0)
+	if err != nil {
+		t.Fatalf("ReadPackedVector loc: %v", err)
+	}
+	pNZ, _ := r.ReadBit()
+	yNZ, _ := r.ReadBit()
+	yByte, _ := r.ReadUint8()
+	rNZ, _ := r.ReadBit()
+	vel, err := ReadPackedVector(r, 1.0)
+	if err != nil {
+		t.Fatalf("ReadPackedVector vel: %v", err)
+	}
+	bRepAcc, _ := r.ReadBit()
+	hMode, _ := r.ReadIntPacked()
+	mode, _ := r.ReadUint8()
+	term, _ := r.ReadIntPacked()
+	if chk != 0 || h != RepActorReplicatedMovement || flags != 0 ||
+		loc.X != -267120 || loc.Y != -12790 || loc.Z != 6292 ||
+		pNZ != 0 || yNZ != 1 || yByte == 0 || rNZ != 0 ||
+		vel.X != 350 || vel.Y != -120 || vel.Z != 0 ||
+		bRepAcc != 0 || hMode != RepCharacterReplicatedMovementMode || mode != MoveModeWalking ||
+		term != 0 || r.BitsLeft() != 0 {
+		t.Fatalf("RepMovement layout mismatch: chk=%d h=%d flags=%d loc=%+v yByte=%d vel=%+v acc=%d hMode=%d mode=%d term=%d left=%d",
+			chk, h, flags, loc, yByte, vel, bRepAcc, hMode, mode, term, r.BitsLeft())
+	}
+
+	// 2. Build a synthetic FCharacterServerMovePackedBits matching 0x26c3504 + 0x29e3dbc
+	// and verify ParseServerMovePacked decodes Location, Acceleration, Rotation, and MovementMode.
+	inner := NewBitWriter(512)
+	inner.WriteUint32(math.Float32bits(14.25)) // TimeStamp
+	WritePackedVectorLWC(inner, Vec3{X: 500, Y: 0, Z: 0})
+	WritePackedVectorLWC(inner, Vec3{X: -266950.5, Y: -12710.25, Z: 6292.0})
+	// ControlRotation (SerializeCompressedShort): Pitch=0, Yaw=90 (16384), Roll=0
+	inner.WriteBit(0)
+	inner.WriteBit(1)
+	inner.WriteUint16(16384)
+	inner.WriteBit(0)
+	// CompressedMoveFlags = 0, MovementBase = nil, MovementBaseBoneName = None, MovementMode = MOVE_Walking (0 bit)
+	inner.WriteBit(0)
+	inner.WriteBit(0)
+	inner.WriteBit(0)
+	inner.WriteBit(0)
+
+	param := NewBitWriter(512)
+	param.WriteBit(1) // bHasParam = 1
+	param.WriteIntPacked(uint32(inner.NumBits()))
+	writePayloadBits(param, inner.Bytes(), inner.NumBits())
+
+	mv, err := ParseServerMovePacked(param.Bytes(), param.NumBits())
+	if err != nil {
+		t.Fatalf("ParseServerMovePacked: %v", err)
+	}
+	if mv.TimeStamp != 14.25 || mv.Location.X != -266950.5 || mv.Location.Y != -12710.25 || mv.Location.Z != 6292.0 ||
+		math.Abs(mv.ControlRotation.Yaw-90.0) > 0.01 || mv.MovementMode != MoveModeWalking {
+		t.Fatalf("ParseServerMovePacked mismatch: %+v", mv)
+	}
+
+	// 3. BuildClientAckGoodMoveBunch round-trip.
+	ackB := BuildClientAckGoodMoveBunch(7, 14.25)
+	if ackB.Reliable || ackB.ChIndex != 7 {
+		t.Fatalf("unexpected ClientAckGoodMove bunch: %+v", ackB)
+	}
+	blks, err := ParseActorContentBlocks(ackB.Data, ackB.DataBits, false)
+	if err != nil || len(blks) != 1 {
+		t.Fatalf("ParseActorContentBlocks(ack): len=%d err=%v", len(blks), err)
+	}
+	rpc, err := ParseActorRPC(blks[0], HeroMaxNetFieldIndex)
+	if err != nil || rpc.FieldNetIndex != RPCHeroClientAckGoodMove {
+		t.Fatalf("ParseActorRPC(ack): rpc=%+v err=%v", rpc, err)
+	}
+	ar := NewBitReader(rpc.ParamPayload, rpc.ParamBits)
+	has, _ := ar.ReadBit()
+	tsRaw, _ := ar.ReadUint32()
+	if has != 1 || math.Float32frombits(tsRaw) != 14.25 {
+		t.Fatalf("ClientAckGoodMove param mismatch: has=%d ts=%v", has, math.Float32frombits(tsRaw))
+	}
+}

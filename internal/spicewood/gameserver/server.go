@@ -220,6 +220,10 @@ type PlayerSnapshot struct {
 	FeatureCheck        uint32
 	NetSpeed            int32
 	Joined              bool
+	PosX                float64
+	PosY                float64
+	PosZ                float64
+	MoveCount           uint64
 }
 
 // Snapshot returns the current state of partyID's session, if any.
@@ -436,6 +440,12 @@ type cleanPeer struct {
 	heroGUID            uint64
 	heroASCGUID         uint64
 	spawnPos            ue5.Vec3
+	heroRot             ue5.Rotator
+	heroVel             ue5.Vec3
+	heroMoveMode        uint8
+	moveCount           uint64
+	lastMoveTS          float32
+	lastMoveBroadcast   time.Time
 	worldSpawned        bool
 	possessedAcked      bool
 	transitionDismissed bool
@@ -555,6 +565,10 @@ func (s *session) snapshot() *SessionSnapshot {
 			FeatureCheck:        p.featureCheck,
 			NetSpeed:            p.netSpeed,
 			Joined:              p.state == peerJoined,
+			PosX:                p.spawnPos.X,
+			PosY:                p.spawnPos.Y,
+			PosZ:                p.spawnPos.Z,
+			MoveCount:           p.moveCount,
 		})
 	}
 	return snap

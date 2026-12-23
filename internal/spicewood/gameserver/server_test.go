@@ -537,4 +537,70 @@ func TestCleanRoomMultiplayerReplication(t *testing.T) {
 	if !aliceRemoteCh[8] || !aliceRemoteCh[9] {
 		t.Fatalf("alice missing Bob's simulated proxy channels 8 & 9 (got %v)", aliceRemoteCh)
 	}
+
+	// Alice sends ServerMovePacked on Hero ch=7 -> Alice gets ClientAckGoodMove
+	// and Bob receives ReplicatedMovement update on Alice's simulated proxy ch=9!
+	inner := ue5.NewBitWriter(512)
+	inner.WriteUint32(0x41200000) // float32(10.0)
+	ue5.WritePackedVectorLWC(inner, ue5.Vec3{X: 700, Y: 0, Z: 0})
+	ue5.WritePackedVectorLWC(inner, ue5.Vec3{X: -266800, Y: -12750, Z: 6292})
+	inner.WriteBit(0)
+	inner.WriteBit(1)
+	inner.WriteUint16(16384) // Yaw 90
+	inner.WriteBit(0)
+	inner.WriteBit(0) // flags=0
+	inner.WriteBit(0) // base=nil
+	inner.WriteBit(0) // bone=None
+	inner.WriteBit(0) // mode=Walking
+
+	param := ue5.NewBitWriter(512)
+	param.WriteBit(1)
+	param.WriteIntPacked(uint32(inner.NumBits()))
+	for i := 0; i < inner.NumBits(); i++ {
+		b := (inner.Bytes()[i>>3] >> uint(i&7)) & 1
+		param.WriteBit(b)
+	}
+	moveBunch := ue5.BuildActorRPCBunch(7, 0, false, ue5.RPCHeroServerMovePacked, ue5.HeroMaxNetFieldIndex, param.Bytes(), param.NumBits())
+	moveRaw := ue5.MarshalGamePacket(ue5.PacketHeader{Seq: 500, AckedSeq: 1, History: 1, HistWords: 1}, moveBunch)
+	if _, err := cAlice.Write(moveRaw); err != nil {
+		t.Fatalf("alice write ServerMovePacked: %v", err)
+	}
+
+	// Alice should receive ClientAckGoodMove on ch=7.
+	_, aBunches, err := ue5.ParseGamePacket(readUDP(t, cAlice))
+	if err != nil || len(aBunches) != 1 || aBunches[0].ChIndex != 7 {
+		t.Fatalf("alice expected ClientAckGoodMove on ch=7, got bunches=%+v err=%v", aBunches, err)
+	}
+	aBlks, err := ue5.ParseActorContentBlocks(aBunches[0].Data, aBunches[0].DataBits, false)
+	if err != nil || len(aBlks) != 1 {
+		t.Fatalf("alice ack content blocks: len=%d err=%v", len(aBlks), err)
+	}
+	aRPC, err := ue5.ParseActorRPC(aBlks[0], ue5.HeroMaxNetFieldIndex)
+	if err != nil || aRPC.FieldNetIndex != ue5.RPCHeroClientAckGoodMove {
+		t.Fatalf("alice expected RPCHeroClientAckGoodMove, got rpc=%+v err=%v", aRPC, err)
+	}
+
+	// Bob should receive Alice's updated ReplicatedMovement on ch=9 (Alice's simulated proxy Hero).
+	_, bBunches, err := ue5.ParseGamePacket(readUDP(t, cBob))
+	if err != nil || len(bBunches) != 1 || bBunches[0].ChIndex != 9 || bBunches[0].Reliable {
+		t.Fatalf("bob expected unreliable ReplicatedMovement on ch=9, got bunches=%+v err=%v", bBunches, err)
+	}
+
+	// Verify server snapshot updated Alice's live coordinates & MoveCount.
+	snap, ok := broker.Snapshot(party.ID)
+	if !ok {
+		t.Fatalf("missing snapshot")
+	}
+	foundAlice := false
+	for _, pl := range snap.JoinedPlayers {
+		if pl.PrimaryUserID == "prof-alice" {
+			foundAlice = true
+			if pl.MoveCount != 1 || pl.PosX != -266800 || pl.PosY != -12750 || pl.PosZ != 6292 {
+				t.Fatalf("alice position not updated in snapshot: %+v", pl)
+			}
+		}
+	}
+	if !foundAlice {
+		t.Fatalf("alice missing from snapshot")
+	}
 }
