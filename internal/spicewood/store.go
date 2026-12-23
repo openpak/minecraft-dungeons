@@ -230,6 +230,14 @@ func (s *Store) CreateCharacter(ctx context.Context, c *Character) (*Character, 
 		INSERT INTO spicewood.characters
 			(id, account_id, character_type, player_type, skin, loadout, character_data, blob_meta, is_primary, created_at, updated_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+		ON CONFLICT (id) DO UPDATE SET
+			character_type = EXCLUDED.character_type,
+			player_type    = EXCLUDED.player_type,
+			skin           = EXCLUDED.skin,
+			loadout        = EXCLUDED.loadout,
+			character_data = EXCLUDED.character_data,
+			updated_at     = EXCLUDED.updated_at
+		WHERE spicewood.characters.account_id = EXCLUDED.account_id
 	`, c.ID, c.AccountID, c.Type, c.PlayerType, c.Skin, loadoutJSON, []byte(c.CharacterData), metaJSON, c.IsPrimary, c.CreatedAt, c.UpdatedAt)
 	if err != nil {
 		return nil, err

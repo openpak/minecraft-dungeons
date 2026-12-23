@@ -125,9 +125,29 @@ func (h *Handler) sasObject(r *http.Request, charID string) map[string]any {
 	}
 }
 
+type cosmeticEntry struct {
+	Name string `json:"name"`
+	Slot string `json:"slot"`
+}
+
+func cosmeticSlotFor(tag string) string {
+	switch {
+	case strings.Contains(tag, ".Cape."):
+		return "SW.ItemSlot.Cosmetic.Cape"
+	case strings.Contains(tag, ".Pet."):
+		return "SW.ItemSlot.Cosmetic.Pet"
+	default:
+		return "SW.ItemSlot.Skin"
+	}
+}
+
 func (h *Handler) characterPayload(r *http.Request, c *Character, availCosmetics []string) map[string]any {
-	if availCosmetics == nil {
-		availCosmetics = []string{}
+	cosmetics := make([]cosmeticEntry, 0, len(availCosmetics))
+	for _, tag := range availCosmetics {
+		cosmetics = append(cosmetics, cosmeticEntry{
+			Name: tag,
+			Slot: cosmeticSlotFor(tag),
+		})
 	}
 	loadout := c.Loadout
 	if loadout == nil {
@@ -147,7 +167,7 @@ func (h *Handler) characterPayload(r *http.Request, c *Character, availCosmetics
 		"loadout":            loadout,
 		"characterData":      charData,
 		"sasUrl":             h.sasObject(r, c.ID),
-		"availableCosmetics": availCosmetics,
+		"availableCosmetics": cosmetics,
 		"createdAt":          c.CreatedAt.UTC().Format(time.RFC3339),
 		"updatedAt":          c.UpdatedAt.UTC().Format(time.RFC3339),
 	}
