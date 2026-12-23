@@ -1,0 +1,383 @@
+package ue5
+
+import "math"
+
+// UE 5.6 ENetRole values (serialized with SerializeInt(Role, ROLE_MAX=4), 2 bits).
+const (
+	RoleNone            uint8 = 0
+	RoleSimulatedProxy  uint8 = 1
+	RoleAutonomousProxy uint8 = 2
+	RoleAuthority       uint8 = 3
+)
+
+// Verified 1-based FRepLayout RelativeHandle indices extracted from Switch v1.2.2.0
+// UClass PropPointers reflection tables in main.elf.
+const (
+	// AActor (handles 1..15; FRepAttachment expands into 6 sub-handles 6..11).
+	RepActorReplicateMovement    uint32 = 1
+	RepActorHidden               uint32 = 2
+	RepActorTearOff              uint32 = 3
+	RepActorCanBeDamaged         uint32 = 4
+	RepActorRemoteRole           uint32 = 5
+	RepActorReplicatedMovement   uint32 = 12
+	RepActorOwner                uint32 = 13
+	RepActorRole                 uint32 = 14
+	RepActorInstigator           uint32 = 15
+
+	// AGameStateBase (inherits AActor 1..15).
+	RepGameStateGameModeClass         uint32 = 16
+	RepGameStateSpectatorClass        uint32 = 17
+	RepGameStateReplicatedHasBegun    uint32 = 18
+	RepGameStateWorldTimeSeconds      uint32 = 19
+	RepGameStateWorldTimeSecondsDbl   uint32 = 20
+
+	// AController (inherits AActor 1..15).
+	RepControllerPlayerState uint32 = 16
+	RepControllerPawn        uint32 = 17
+
+	// APlayerState (inherits AActor 1..15).
+	RepPlayerStateScore             uint32 = 16
+	RepPlayerStatePlayerID          uint32 = 17
+	RepPlayerStateCompressedPing    uint32 = 18
+	RepPlayerStateIsSpectator       uint32 = 19
+	RepPlayerStateOnlySpectator     uint32 = 20
+	RepPlayerStateIsABot            uint32 = 21
+	RepPlayerStateIsInactive        uint32 = 22
+	RepPlayerStateFromPreviousLevel uint32 = 23
+	RepPlayerStateStartTime         uint32 = 24
+	RepPlayerStateUniqueID          uint32 = 25
+	RepPlayerStatePlayerNamePrivate uint32 = 26
+
+	// APawn (inherits AActor 1..15; Switch v1.2.2.0 includes RemoteViewPitch16).
+	RepPawnRemoteViewPitch16 uint32 = 16
+	RepPawnRemoteViewPitch   uint32 = 17
+	RepPawnPlayerState       uint32 = 18
+	RepPawnController        uint32 = 19
+)
+
+// NetGUIDExportFlags matches UE 5.6 FNetGUIDCache::InternalLoadObject (0x2eb1d3c).
+const (
+	ExportFlagHasPath            uint8 = 0x01
+	ExportFlagNoLoad             uint8 = 0x02
+	ExportFlagHasNetworkChecksum uint8 = 0x04
+)
+
+// NetGUIDExport defines one NetGUID path entry exported at the start of an
+// ActorChannel bunch when bHasPackageMapExports is true.
+// Static objects (packages, classes, CDOs) MUST use odd GUIDs (3, 5, 7, ...);
+// dynamically spawned actors MUST use even GUIDs (2, 4, 6, ...).
+type NetGUIDExport struct {
+	GUID      uint64
+	OuterGUID uint64 // 0 for root packages (e.g. "/Script/SpicewoodGAS")
+	Path      string
+}
+
+// WriteIntPacked64 implements UE 5.6 FArchive::SerializeIntPacked64 used for
+// FNetworkGUID on the wire (7 bits/byte, bit 0 = continuation flag).
+func (w *BitWriter) WriteIntPacked64(val uint64) {
+	for {
+		chunk := uint8((val & 0x7F) << 1)
+		val >>= 7
+		if val != 0 {
+			chunk |= 1
+		}
+		w.WriteUint8(chunk)
+		if val == 0 {
+			break
+		}
+	}
+}
+
+// ReadIntPacked64 decodes UE 5.6 SerializeIntPacked64.
+func (r *BitReader) ReadIntPacked64() (uint64, error) {
+	var val uint64
+	var shift uint
+	for i := 0; i < 10; i++ {
+		b, err := r.ReadUint8()
+		if err != nil {
+			return 0, err
+		}
+		val |= uint64(b>>1) << shift
+		if b&1 == 0 {
+			return val, nil
+		}
+		shift += 7
+	}
+	return 0, ErrBitUnderflow
+}
+
+// WriteNetGUIDExports writes a UPackageMapClient::ReceiveNetGUIDBunch payload
+// (verified against 0x2eb4fa0 and InternalLoadObject at 0x2eb1d3c).
+// Parents MUST appear before children in exports.
+func WriteNetGUIDExports(w *BitWriter, exports []NetGUIDExport) {
+	w.WriteBit(0) // bHasRepLayoutExport = 0
+	w.WriteInt32(int32(len(exports)))
+	for _, e := range exports {
+		w.WriteIntPacked64(e.GUID)
+		w.WriteUint8(ExportFlagHasPath) // bHasPath=1, bNoLoad=0, bHasNetworkChecksum=0
+		if e.OuterGUID == 0 {
+			w.WriteIntPacked64(0)
+		} else {
+			w.WriteIntPacked64(e.OuterGUID)
+			w.WriteUint8(0) // Outer already exported; ExportFlags=0
+		}
+		w.WriteFString(e.Path)
+	}
+}
+
+// Vec3 is a 64-bit UE 5 Large World Coordinates vector.
+type Vec3 struct {
+	X, Y, Z float64
+}
+
+// NewActorParams configures UPackageMapClient::SerializeNewActor (0x2eb26c0).
+type NewActorParams struct {
+	ActorGUID      uint64 // even NetGUID (2, 4, 6, ...)
+	ArchetypeGUID  uint64 // odd NetGUID pointing to CDO (Default__...)
+	LevelGUID      uint64 // 0 -> World->PersistentLevel
+	HasLocation    bool
+	Location       Vec3
+	HasScale       bool
+	Scale          Vec3
+	HasVelocity    bool
+	Velocity       Vec3
+	// Optional OnActorChannelOpen tail bytes (e.g. []byte{0} NetPlayerIndex for APlayerController).
+	ChannelOpenTail []byte
+}
+
+// WriteNewActorHeader serializes UPackageMapClient::SerializeNewActor for a
+// dynamically spawned actor plus optional Actor::OnActorChannelOpen payload.
+// Verified against Switch v1.2.2.0 0x2eb26c0 (EngineNetVer 42 > 12).
+func WriteNewActorHeader(w *BitWriter, p NewActorParams) {
+	w.WriteIntPacked64(p.ActorGUID)
+	w.WriteIntPacked64(p.ArchetypeGUID)
+	w.WriteIntPacked64(p.LevelGUID) // EngineNetVer >= 5 always serializes LevelGUID
+
+	if p.HasLocation {
+		w.WriteBit(1) // bSerializeLocation = 1
+		w.WriteBit(0) // bUseQuantized = 0 -> raw 3x float64 (LWC FVector)
+		w.WriteFloat64(p.Location.X)
+		w.WriteFloat64(p.Location.Y)
+		w.WriteFloat64(p.Location.Z)
+	} else {
+		w.WriteBit(0)
+	}
+
+	w.WriteBit(0) // bSerializeRotation = 0
+
+	if p.HasScale {
+		w.WriteBit(1)
+		w.WriteBit(0) // raw 3x float64
+		w.WriteFloat64(p.Scale.X)
+		w.WriteFloat64(p.Scale.Y)
+		w.WriteFloat64(p.Scale.Z)
+	} else {
+		w.WriteBit(0)
+	}
+
+	if p.HasVelocity {
+		w.WriteBit(1)
+		w.WriteBit(0) // raw 3x float64
+		w.WriteFloat64(p.Velocity.X)
+		w.WriteFloat64(p.Velocity.Y)
+		w.WriteFloat64(p.Velocity.Z)
+	} else {
+		w.WriteBit(0)
+	}
+
+	if len(p.ChannelOpenTail) > 0 {
+		w.WriteBytes(p.ChannelOpenTail)
+	}
+}
+
+// WriteActorContentBlock writes one UActorChannel content block header and
+// payload for the channel's main Actor (verified against 0x2b23f8c).
+func WriteActorContentBlock(w *BitWriter, hasRepLayout bool, payload []byte, payloadBits int) {
+	if hasRepLayout {
+		w.WriteBit(1)
+	} else {
+		w.WriteBit(0)
+	}
+	w.WriteBit(1) // bIsActor = 1
+	w.WriteIntPacked(uint32(payloadBits))
+	fullBytes := payloadBits / 8
+	remBits := payloadBits % 8
+	if fullBytes > 0 {
+		w.WriteBytes(payload[:fullBytes])
+	}
+	if remBits > 0 {
+		w.WriteBits(uint64(payload[fullBytes]), remBits)
+	}
+}
+
+// RepWriter builds a UE 5.6 FRepLayout::SendProperties payload (0x30e52d0).
+type RepWriter struct {
+	w *BitWriter
+}
+
+// NewRepWriter starts a new RepLayout property payload with bDoChecksum = 0.
+func NewRepWriter() *RepWriter {
+	w := NewBitWriter(256)
+	w.WriteBit(0) // bDoChecksum = 0
+	return &RepWriter{w: w}
+}
+
+func (rw *RepWriter) WriteBool(handle uint32, v bool) {
+	rw.w.WriteIntPacked(handle)
+	if v {
+		rw.w.WriteBit(1)
+	} else {
+		rw.w.WriteBit(0)
+	}
+}
+
+func (rw *RepWriter) WriteRole(handle uint32, role uint8) {
+	rw.w.WriteIntPacked(handle)
+	rw.w.WriteInt(uint32(role&3), 4)
+}
+
+func (rw *RepWriter) WriteObjectGUID(handle uint32, guid uint64) {
+	rw.w.WriteIntPacked(handle)
+	rw.w.WriteIntPacked64(guid)
+}
+
+func (rw *RepWriter) WriteInt32(handle uint32, v int32) {
+	rw.w.WriteIntPacked(handle)
+	rw.w.WriteInt32(v)
+}
+
+func (rw *RepWriter) WriteFloat32(handle uint32, v float32) {
+	rw.w.WriteIntPacked(handle)
+	rw.w.WriteUint32(math.Float32bits(v))
+}
+
+func (rw *RepWriter) WriteFloat64(handle uint32, v float64) {
+	rw.w.WriteIntPacked(handle)
+	rw.w.WriteFloat64(v)
+}
+
+func (rw *RepWriter) WriteFString(handle uint32, s string) {
+	rw.w.WriteIntPacked(handle)
+	rw.w.WriteFString(s)
+}
+
+// WriteUniqueNetIDRepl writes a Spicewood FUniqueNetIdRepl matching the live
+// Switch v1.2.2.0 wire encoding (EncodingFlags=0xF8 TypeHash::Other + Type + ID).
+func (rw *RepWriter) WriteUniqueNetIDRepl(handle uint32, ossType, id string) {
+	rw.w.WriteIntPacked(handle)
+	if id == "" {
+		rw.w.WriteUint8(0)
+		return
+	}
+	rw.w.WriteUint8(0xF8) // TypeHash=31 (Other), bHasType=1
+	rw.w.WriteFString(ossType)
+	rw.w.WriteFString(id)
+}
+
+// Finish writes the terminating Handle=0 and returns (bytes, numBits).
+func (rw *RepWriter) Finish() ([]byte, int) {
+	rw.w.WriteIntPacked(0)
+	return rw.w.Bytes(), rw.w.NumBits()
+}
+
+// BuildActorOpenBunch assembles a complete ActorChannel initial open bunch
+// (NetGUID exports + SerializeNewActor + optional OnActorChannelOpen tail +
+// optional initial RepLayout content block).
+func BuildActorOpenBunch(chIndex, chSeq uint32, exports []NetGUIDExport, actor NewActorParams, repData []byte, repBits int) *Bunch {
+	w := NewBitWriter(512)
+	hasExports := len(exports) > 0
+	if hasExports {
+		WriteNetGUIDExports(w, exports)
+	}
+	WriteNewActorHeader(w, actor)
+	if repBits > 0 {
+		WriteActorContentBlock(w, true, repData, repBits)
+	}
+	return &Bunch{
+		Control:              true,
+		Open:                 true,
+		Reliable:             true,
+		ChIndex:              chIndex,
+		HasPackageMapExports: hasExports,
+		ChSequence:           chSeq,
+		ChName:               "Actor",
+		Data:                 w.Bytes(),
+		DataBits:             w.NumBits(),
+	}
+}
+
+// BuildActorUpdateBunch assembles a reliable ActorChannel property update bunch.
+func BuildActorUpdateBunch(chIndex, chSeq uint32, exports []NetGUIDExport, repData []byte, repBits int) *Bunch {
+	w := NewBitWriter(256)
+	hasExports := len(exports) > 0
+	if hasExports {
+		WriteNetGUIDExports(w, exports)
+	}
+	WriteActorContentBlock(w, true, repData, repBits)
+	return &Bunch{
+		Reliable:             true,
+		ChIndex:              chIndex,
+		HasPackageMapExports: hasExports,
+		ChSequence:           chSeq,
+		ChName:               "Actor",
+		Data:                 w.Bytes(),
+		DataBits:             w.NumBits(),
+	}
+}
+
+// SplitBunch splits a reliable bunch whose payload exceeds maxPayloadBits into
+// ordered partial bunches (PartialInitial .. PartialFinal) with consecutive
+// ChSequence values. Non-oversized bunches are returned unchanged.
+func SplitBunch(b *Bunch, maxPayloadBits int) []*Bunch {
+	if maxPayloadBits <= 0 || b.DataBits <= maxPayloadBits {
+		return []*Bunch{b}
+	}
+	// Align chunk size to whole bytes for fast slicing.
+	chunkBits := (maxPayloadBits / 8) * 8
+	if chunkBits < 64 {
+		chunkBits = 64
+	}
+	r := NewBitReader(b.Data, b.DataBits)
+	var out []*Bunch
+	seq := b.ChSequence
+	first := true
+	for r.BitsLeft() > 0 {
+		take := chunkBits
+		if take > r.BitsLeft() {
+			take = r.BitsLeft()
+		}
+		cw := NewBitWriter(take)
+		rem := take
+		for rem >= 8 {
+			by, _ := r.ReadUint8()
+			cw.WriteUint8(by)
+			rem -= 8
+		}
+		if rem > 0 {
+			bits, _ := r.ReadBits(rem)
+			cw.WriteBits(bits, rem)
+		}
+		last := r.BitsLeft() == 0
+		part := &Bunch{
+			Control:              first && b.Control,
+			Open:                 first && b.Open,
+			Close:                last && b.Close,
+			CloseReason:          b.CloseReason,
+			Reliable:             b.Reliable,
+			ChIndex:              b.ChIndex,
+			HasPackageMapExports: first && b.HasPackageMapExports,
+			HasMustBeMappedGUIDs: first && b.HasMustBeMappedGUIDs,
+			Partial:              true,
+			PartialInitial:       first,
+			PartialFinal:         last,
+			ChSequence:           seq % MaxChSequence,
+			ChName:               b.ChName,
+			Data:                 cw.Bytes(),
+			DataBits:             cw.NumBits(),
+		}
+		out = append(out, part)
+		seq++
+		first = false
+	}
+	return out
+}

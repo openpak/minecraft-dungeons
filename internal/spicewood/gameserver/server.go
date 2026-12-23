@@ -410,19 +410,32 @@ type cleanPeer struct {
 	outSeq              uint16
 	inSeq               uint16
 	inHistory           uint64
-	outChSeq            uint32
-	inChSeq             uint32
-	hasInChSeq          bool
+	initOutChSeq        uint32
+	chOutSeq            map[uint32]uint32
+	chInSeq             map[uint32]uint32
+	chHasInSeq          map[uint32]bool
+	nextActorCh         uint32
+	actorChByGUID       map[uint64]uint32
+	actorGUIDByCh       map[uint32]uint64
+	exportedGUIDs       map[uint64]bool
 	challenge           string
 	asm                 *ue5.PartialAssembler
 	primaryUserID       string
 	partyUserID         string
+	displayName         string
 	activeCharacter     string
 	platform            string
 	numGameplayTagNodes int
 	odtCheck            string
 	featureCheck        uint32
 	netSpeed            int32
+	slotIdx             int
+	playerID            int32
+	playerStateGUID     uint64
+	controllerGUID      uint64
+	heroGUID            uint64
+	spawnPos            ue5.Vec3
+	worldSpawned        bool
 	lastSeen            time.Time
 }
 
@@ -445,8 +458,10 @@ type session struct {
 
 	// Clean-room state
 	hs         *ue5.StatelessHandshake
+	startedAt  time.Time
 	mu         sync.Mutex
 	peers      map[netip.AddrPort]*cleanPeer
+	nextSlot   int
 	sessionODT string
 	sessionFtr uint32
 	sessionTag int
@@ -461,15 +476,16 @@ type session struct {
 
 func newCleanRoomSession(b *Broker, partyID, region string, conn *net.UDPConn, port int) *session {
 	return &session{
-		broker:  b,
-		partyID: partyID,
-		region:  region,
-		mode:    ModeCleanRoom,
-		conn:    conn,
-		port:    port,
-		stopCh:  make(chan struct{}),
-		hs:      ue5.NewStatelessHandshake(),
-		peers:   map[netip.AddrPort]*cleanPeer{},
+		broker:    b,
+		partyID:   partyID,
+		region:    region,
+		mode:      ModeCleanRoom,
+		conn:      conn,
+		port:      port,
+		stopCh:    make(chan struct{}),
+		hs:        ue5.NewStatelessHandshake(),
+		startedAt: time.Now(),
+		peers:     map[netip.AddrPort]*cleanPeer{},
 	}
 }
 
@@ -545,6 +561,7 @@ func (s *session) snapshot() *SessionSnapshot {
 
 func (s *session) runCleanRoom() {
 	defer s.broker.ReleaseParty(s.partyID)
+	go s.runWorldTicker()
 	buf := make([]byte, maxPacketSize)
 	for {
 		_ = s.conn.SetReadDeadline(time.Now().Add(s.broker.cfg.IdleTimeout))
@@ -597,19 +614,27 @@ func (s *session) handleCleanRoomPacket(addr netip.AddrPort, raw []byte) {
 		}
 		if verified {
 			serverSeq, clientSeq := hsPkt.InitialSequences()
+			initOut := (uint32(serverSeq) + 1) % ue5.MaxChSequence
+			initIn := uint32(clientSeq) % ue5.MaxChSequence
 			s.mu.Lock()
 			s.peers[addr] = &cleanPeer{
-				addr:      addr,
-				sessionID: hsPkt.SessionID,
-				clientID:  hsPkt.ClientID,
-				state:     peerHandshaked,
-				outSeq:    (serverSeq - 1) & ue5.PacketSeqMask,
-				inSeq:     (clientSeq - 1) & ue5.PacketSeqMask,
-				outChSeq:  (uint32(serverSeq) + 1) % ue5.MaxChSequence,
-				inChSeq:   uint32(clientSeq) % ue5.MaxChSequence,
-				asm:       ue5.NewPartialAssembler(),
-				netSpeed:  maxNetSpeed,
-				lastSeen:  time.Now(),
+				addr:          addr,
+				sessionID:     hsPkt.SessionID,
+				clientID:      hsPkt.ClientID,
+				state:         peerHandshaked,
+				outSeq:        (serverSeq - 1) & ue5.PacketSeqMask,
+				inSeq:         (clientSeq - 1) & ue5.PacketSeqMask,
+				initOutChSeq:  initOut,
+				chOutSeq:      map[uint32]uint32{ue5.ChIndexControl: initOut},
+				chInSeq:       map[uint32]uint32{ue5.ChIndexControl: initIn},
+				chHasInSeq:    map[uint32]bool{},
+				nextActorCh:   2, // ChIndex 0=Control, 1=Voice, >=2=Actor
+				actorChByGUID: map[uint64]uint32{},
+				actorGUIDByCh: map[uint32]uint64{},
+				exportedGUIDs: map[uint64]bool{},
+				asm:           ue5.NewPartialAssembler(),
+				netSpeed:      maxNetSpeed,
+				lastSeen:      time.Now(),
 			}
 			s.mu.Unlock()
 		}
@@ -665,20 +690,20 @@ func (s *session) handleCleanRoomPacket(addr netip.AddrPort, raw []byte) {
 	var decoded []*ue5.DecodedControlMessage
 	replied := false
 	for _, b := range bunches {
-		if b.ChIndex == ue5.ChIndexControl && b.Reliable {
+		if b.Reliable {
 			s.mu.Lock()
-			if peer.hasInChSeq {
-				chDelta := (b.ChSequence - peer.inChSeq) % ue5.MaxChSequence
+			if peer.chHasInSeq[b.ChIndex] {
+				chDelta := (b.ChSequence - peer.chInSeq[b.ChIndex]) % ue5.MaxChSequence
 				if chDelta == 0 || chDelta >= ue5.MaxChSequence/2 {
 					s.mu.Unlock()
-					// Duplicate reliable control bunch; ack so peer stops retransmitting.
+					// Duplicate reliable bunch on this channel; ack so peer stops retransmitting.
 					s.sendAck(peer)
 					replied = true
 					continue
 				}
 			}
-			peer.inChSeq = b.ChSequence
-			peer.hasInChSeq = true
+			peer.chInSeq[b.ChIndex] = b.ChSequence
+			peer.chHasInSeq[b.ChIndex] = true
 			s.mu.Unlock()
 		}
 		full, ready := peer.asm.Push(b)
@@ -700,9 +725,14 @@ func (s *session) handleCleanRoomPacket(addr netip.AddrPort, raw []byte) {
 			decoded = append(decoded, msg)
 			s.handleControlMessage(peer, msg)
 			replied = true
+		} else if full.ChIndex >= 2 {
+			s.handleActorBunch(peer, full)
+			replied = true
 		}
 	}
-	_ = replied
+	if !replied && len(bunches) > 0 {
+		s.sendAck(peer)
+	}
 	s.observe("c2s", addr.String(), raw, false, nil, hdr, decoded, len(bunches))
 }
 
@@ -777,7 +807,7 @@ func (s *session) handleControlMessage(peer *cleanPeer, msg *ue5.DecodedControlM
 		charID := peer.activeCharacter
 		s.mu.Unlock()
 		s.broker.log.Info("spicewood clean-room player joined", "party", s.partyID, "user", uid, "character", charID)
-		s.sendAck(peer)
+		s.spawnPlayerInWorld(peer)
 	}
 }
 
@@ -826,17 +856,7 @@ func (s *session) validatePreLogin(opts ue5.SpicewoodLoginOptions) string {
 
 func (s *session) sendControl(peer *cleanPeer, data []byte, dataBits int, open bool) {
 	s.mu.Lock()
-	peer.outSeq = (peer.outSeq + 1) & ue5.PacketSeqMask
-	seq := peer.outSeq
-	acked := peer.inSeq
-	hist := peer.inHistory
-	if hist == 0 {
-		hist = 1
-	}
-	chSeq := peer.outChSeq
-	peer.outChSeq = (peer.outChSeq + 1) % ue5.MaxChSequence
-	sessID := peer.sessionID
-	clientID := peer.clientID
+	chSeq := peer.nextChSeqLocked(ue5.ChIndexControl)
 	s.mu.Unlock()
 
 	b := &ue5.Bunch{
@@ -849,16 +869,7 @@ func (s *session) sendControl(peer *cleanPeer, data []byte, dataBits int, open b
 		Data:       data,
 		DataBits:   dataBits,
 	}
-	raw := ue5.MarshalGamePacket(ue5.PacketHeader{
-		SessionID: sessID,
-		ClientID:  clientID,
-		Seq:       seq,
-		AckedSeq:  acked,
-		History:   hist,
-		HistWords: 1,
-	}, b)
-	_, _ = s.conn.WriteToUDPAddrPort(raw, peer.addr)
-	s.observe("s2c", peer.addr.String(), raw, false, nil, nil, nil, 1)
+	s.sendBunch(peer, b)
 }
 
 func (s *session) sendAck(peer *cleanPeer) {

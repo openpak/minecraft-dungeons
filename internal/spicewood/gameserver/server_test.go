@@ -165,8 +165,51 @@ func TestCleanRoomEndToEndLoginAndJoin(t *testing.T) {
 	jBytes, jBits := ue5.EncodeJoin()
 	cSeq = (cSeq + 1) & ue5.PacketSeqMask
 	sendCtrl(cAlice, cSeq, sSeq, 4, false, jBytes, jBits)
-	if _, _, err = ue5.ParseGamePacket(readUDP(t, cAlice)); err != nil {
-		t.Fatalf("expected ack after Join: %v", err)
+
+	// After NMT_Join, server spawns GameState (ch2), PlayerState (ch3),
+	// PlayerController (ch4), Hero (ch5), and PC Pawn possession update (ch4).
+	wantCh := []struct {
+		ch   uint32
+		open bool
+	}{
+		{2, true},
+		{3, true},
+		{4, true},
+		{5, true},
+		{4, false},
+	}
+	for i, w := range wantCh {
+		raw := readUDP(t, cAlice)
+		if len(raw) > 600 {
+			t.Fatalf("actor packet %d too large (%d bytes)", i, len(raw))
+		}
+		hdr, bunches, err = ue5.ParseGamePacket(raw)
+		if err != nil || len(bunches) != 1 {
+			t.Fatalf("actor packet %d parse: bunches=%d err=%v", i, len(bunches), err)
+		}
+		sSeq = hdr.Seq
+		b := bunches[0]
+		if b.ChIndex != w.ch || b.Open != w.open || b.ChName != "Actor" {
+			t.Fatalf("actor packet %d: got ch=%d open=%v name=%q want ch=%d open=%v",
+				i, b.ChIndex, b.Open, b.ChName, w.ch, w.open)
+		}
+	}
+
+	// Sending a client->server ActorChannel RPC bunch (e.g. ServerNotifyLoadedWorld) gets ACKed.
+	cSeq = (cSeq + 1) & ue5.PacketSeqMask
+	rpcRaw := ue5.MarshalGamePacket(ue5.PacketHeader{Seq: cSeq, AckedSeq: sSeq, History: 1, HistWords: 1}, &ue5.Bunch{
+		Reliable:   true,
+		ChIndex:    4,
+		ChSequence: 1,
+		ChName:     "Actor",
+		Data:       []byte{0x01, 0x02, 0x03},
+		DataBits:   24,
+	})
+	if _, err := cAlice.Write(rpcRaw); err != nil {
+		t.Fatalf("write actor rpc: %v", err)
+	}
+	if _, _, err := ue5.ParseGamePacket(readUDP(t, cAlice)); err != nil {
+		t.Fatalf("expected ack after client ActorChannel RPC: %v", err)
 	}
 
 	snap, ok := broker.Snapshot(party.ID)
@@ -368,5 +411,113 @@ func TestSessionReleaseClearsPartyGameSession(t *testing.T) {
 	reconn := pm.EnsurePartyOnConnect(owner, "char-1", nil)
 	if reconn == nil || reconn.GameSession != nil {
 		t.Fatalf("expected solo EnsurePartyOnConnect to clear stale GameSession, got %+v", reconn)
+	}
+}
+
+func TestCleanRoomMultiplayerReplication(t *testing.T) {
+	ws := spicewood.NewWSHub()
+	pm := spicewood.NewPartyManager(ws, "", "WestEurope")
+
+	alice := &spicewood.Identity{AccountID: "acct-a", ProfileID: "prof-alice", DisplayName: "Alice", Platform: "SWITCH"}
+	bob := &spicewood.Identity{AccountID: "acct-b", ProfileID: "prof-bob", DisplayName: "Bob", Platform: "SWITCH"}
+	party := pm.CreateParty(alice, "PUBLIC", true, "char-alice", nil)
+	if joined, code := pm.JoinByCode(bob, party.Code, "char-bob", nil); code != "" || joined == nil {
+		t.Fatalf("Bob JoinPartyByCode failed: code=%q", code)
+	}
+
+	broker := NewBroker(Config{
+		BindIP:        "127.0.0.1",
+		PublicIP:      "127.0.0.1",
+		DefaultRegion: "WestEurope",
+		PartyLookup:   pm.GetParty,
+	})
+	t.Cleanup(broker.Close)
+	pm.SetAllocator(broker)
+
+	updated, errCode := pm.RequestGameSession(alice, party.ID, []string{"WestEurope"})
+	if errCode != "" || updated == nil || updated.GameSession == nil {
+		t.Fatalf("RequestGameSession: err=%q", errCode)
+	}
+	port := updated.GameSession.Ports[0].Port
+
+	joinPeer := func(profID, charID string) (*net.UDPConn, uint16, uint16) {
+		c := dialUDP(t, port)
+		sSeq, cSeq := doClientHandshake(t, c)
+		sendCtrl := func(chSeq uint32, open bool, data []byte, bits int) {
+			cSeq = (cSeq + 1) & ue5.PacketSeqMask
+			raw := ue5.MarshalGamePacket(ue5.PacketHeader{Seq: cSeq, AckedSeq: sSeq, History: 1, HistWords: 1}, &ue5.Bunch{
+				Control: open, Open: open, Reliable: true,
+				ChIndex: ue5.ChIndexControl, ChSequence: chSeq, ChName: "Control",
+				Data: data, DataBits: bits,
+			})
+			if _, err := c.Write(raw); err != nil {
+				t.Fatalf("sendCtrl: %v", err)
+			}
+		}
+		hb, hbits := ue5.EncodeHello(ue5.HelloMsg{IsLittleEndian: 1, RemoteNetworkVersion: ue5.EngineNetworkVersion})
+		sendCtrl(1, true, hb, hbits)
+		hdr, bunches, err := ue5.ParseGamePacket(readUDP(t, c))
+		if err != nil || len(bunches) != 1 {
+			t.Fatalf("challenge: %v", err)
+		}
+		sSeq = hdr.Seq
+		msg, _ := ue5.DecodeControlMessage(bunches[0].Data, bunches[0].DataBits)
+
+		lb, lbits := ue5.EncodeLogin(ue5.LoginMsg{
+			ClientResponse:     msg.Challenge.Challenge,
+			RequestURL:         "/Game/Spicewood/Maps/Overworld/Overworld?PrimaryUserId=" + profID + "?PartyUserId=" + profID + "?ActiveCharacter=" + charID + "?Platform=SWITCH",
+			OnlinePlatformName: "SWITCH",
+		})
+		sendCtrl(2, false, lb, lbits)
+		hdr, _, err = ue5.ParseGamePacket(readUDP(t, c))
+		if err != nil {
+			t.Fatalf("welcome: %v", err)
+		}
+		sSeq = hdr.Seq
+
+		jb, jbits := ue5.EncodeJoin()
+		sendCtrl(3, false, jb, jbits)
+		return c, sSeq, cSeq
+	}
+
+	// Alice joins -> receives her 5 initial actor bunches (ch 2,3,4,5 + possess on 4).
+	cAlice, _, _ := joinPeer("prof-alice", "char-alice")
+	for i := 0; i < 5; i++ {
+		if _, _, err := ue5.ParseGamePacket(readUDP(t, cAlice)); err != nil {
+			t.Fatalf("alice initial actor %d: %v", i, err)
+		}
+	}
+
+	// Bob joins -> Bob receives his 5 own bunches + 2 simulated-proxy bunches for Alice (ch 6,7).
+	cBob, _, _ := joinPeer("prof-bob", "char-bob")
+	bobOpenCh := map[uint32]bool{}
+	for i := 0; i < 7; i++ {
+		_, bunches, err := ue5.ParseGamePacket(readUDP(t, cBob))
+		if err != nil || len(bunches) != 1 {
+			t.Fatalf("bob actor %d: bunches=%d err=%v", i, len(bunches), err)
+		}
+		if bunches[0].Open {
+			bobOpenCh[bunches[0].ChIndex] = true
+		}
+	}
+	for _, ch := range []uint32{2, 3, 4, 5, 6, 7} {
+		if !bobOpenCh[ch] {
+			t.Fatalf("bob missing opened ActorChannel %d (got %v)", ch, bobOpenCh)
+		}
+	}
+
+	// Alice simultaneously receives 2 simulated-proxy bunches for Bob (ch 6, 7).
+	aliceRemoteCh := map[uint32]bool{}
+	for i := 0; i < 2; i++ {
+		_, bunches, err := ue5.ParseGamePacket(readUDP(t, cAlice))
+		if err != nil || len(bunches) != 1 {
+			t.Fatalf("alice remote actor %d: bunches=%d err=%v", i, len(bunches), err)
+		}
+		if bunches[0].Open {
+			aliceRemoteCh[bunches[0].ChIndex] = true
+		}
+	}
+	if !aliceRemoteCh[6] || !aliceRemoteCh[7] {
+		t.Fatalf("alice missing Bob's simulated proxy channels 6 & 7 (got %v)", aliceRemoteCh)
 	}
 }
