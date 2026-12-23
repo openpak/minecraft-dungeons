@@ -964,8 +964,12 @@ func (h *Handler) handlePartySubroute(w http.ResponseWriter, r *http.Request, id
 			writeJSON(w, http.StatusOK, p)
 			return
 		}
-		if len(parts) == 3 && r.Method == http.MethodDelete {
-			p, errCode := h.Parties.LeaveMember(id, partyID, parts[2])
+		if (len(parts) == 2 || len(parts) == 3) && r.Method == http.MethodDelete {
+			memberID := id.ProfileID
+			if len(parts) == 3 && parts[2] != "" {
+				memberID = parts[2]
+			}
+			p, errCode := h.Parties.LeaveMember(id, partyID, memberID)
 			if errCode != "" {
 				writeSpicewoodError(w, partyErrorStatus(errCode), errCode, "could not leave party")
 				return

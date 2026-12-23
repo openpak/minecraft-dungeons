@@ -166,17 +166,17 @@ func TestCleanRoomEndToEndLoginAndJoin(t *testing.T) {
 	cSeq = (cSeq + 1) & ue5.PacketSeqMask
 	sendCtrl(cAlice, cSeq, sSeq, 4, false, jBytes, jBits)
 
-	// After NMT_Join, server spawns GameState (ch2), PlayerState (ch3),
-	// PlayerController (ch4), Hero (ch5), and PC Pawn possession update (ch4).
+	// After NMT_Join, server spawns GameState (ch4), PlayerState (ch5),
+	// PlayerController (ch6), Hero (ch7), and PC Pawn possession update (ch6).
 	wantCh := []struct {
 		ch   uint32
 		open bool
 	}{
-		{2, true},
-		{3, true},
 		{4, true},
 		{5, true},
-		{4, false},
+		{6, true},
+		{7, true},
+		{6, false},
 	}
 	for i, w := range wantCh {
 		raw := readUDP(t, cAlice)
@@ -199,7 +199,7 @@ func TestCleanRoomEndToEndLoginAndJoin(t *testing.T) {
 	cSeq = (cSeq + 1) & ue5.PacketSeqMask
 	rpcRaw := ue5.MarshalGamePacket(ue5.PacketHeader{Seq: cSeq, AckedSeq: sSeq, History: 1, HistWords: 1}, &ue5.Bunch{
 		Reliable:   true,
-		ChIndex:    4,
+		ChIndex:    6,
 		ChSequence: 1,
 		ChName:     "Actor",
 		Data:       []byte{0x01, 0x02, 0x03},
@@ -488,7 +488,7 @@ func TestCleanRoomMultiplayerReplication(t *testing.T) {
 		}
 	}
 
-	// Bob joins -> Bob receives his 5 own bunches + 2 simulated-proxy bunches for Alice (ch 6,7).
+	// Bob joins -> Bob receives his 5 own bunches + 2 simulated-proxy bunches for Alice (ch 8,9).
 	cBob, _, _ := joinPeer("prof-bob", "char-bob")
 	bobOpenCh := map[uint32]bool{}
 	for i := 0; i < 7; i++ {
@@ -500,13 +500,13 @@ func TestCleanRoomMultiplayerReplication(t *testing.T) {
 			bobOpenCh[bunches[0].ChIndex] = true
 		}
 	}
-	for _, ch := range []uint32{2, 3, 4, 5, 6, 7} {
+	for _, ch := range []uint32{4, 5, 6, 7, 8, 9} {
 		if !bobOpenCh[ch] {
 			t.Fatalf("bob missing opened ActorChannel %d (got %v)", ch, bobOpenCh)
 		}
 	}
 
-	// Alice simultaneously receives 2 simulated-proxy bunches for Bob (ch 6, 7).
+	// Alice simultaneously receives 2 simulated-proxy bunches for Bob (ch 8, 9).
 	aliceRemoteCh := map[uint32]bool{}
 	for i := 0; i < 2; i++ {
 		_, bunches, err := ue5.ParseGamePacket(readUDP(t, cAlice))
@@ -517,7 +517,7 @@ func TestCleanRoomMultiplayerReplication(t *testing.T) {
 			aliceRemoteCh[bunches[0].ChIndex] = true
 		}
 	}
-	if !aliceRemoteCh[6] || !aliceRemoteCh[7] {
-		t.Fatalf("alice missing Bob's simulated proxy channels 6 & 7 (got %v)", aliceRemoteCh)
+	if !aliceRemoteCh[8] || !aliceRemoteCh[9] {
+		t.Fatalf("alice missing Bob's simulated proxy channels 8 & 9 (got %v)", aliceRemoteCh)
 	}
 }

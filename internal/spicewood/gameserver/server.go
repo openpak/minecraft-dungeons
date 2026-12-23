@@ -628,7 +628,7 @@ func (s *session) handleCleanRoomPacket(addr netip.AddrPort, raw []byte) {
 				chOutSeq:      map[uint32]uint32{ue5.ChIndexControl: initOut},
 				chInSeq:       map[uint32]uint32{ue5.ChIndexControl: initIn},
 				chHasInSeq:    map[uint32]bool{},
-				nextActorCh:   2, // ChIndex 0=Control, 1=Voice, >=2=Actor
+				nextActorCh:   4, // ChIndex 0=Control, 1=Voice, 2=DataStream (static in UE 5.6); >=4=Actor
 				actorChByGUID: map[uint64]uint32{},
 				actorGUIDByCh: map[uint32]uint64{},
 				exportedGUIDs: map[uint64]bool{},
@@ -733,7 +733,7 @@ func (s *session) handleCleanRoomPacket(addr netip.AddrPort, raw []byte) {
 			decoded = append(decoded, msg)
 			s.handleControlMessage(peer, msg)
 			replied = true
-		} else if full.ChIndex >= 2 {
+		} else if full.ChIndex >= 3 {
 			s.handleActorBunch(peer, full)
 			replied = true
 		}
