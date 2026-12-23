@@ -550,14 +550,15 @@ func (s *session) replicateRemotePlayer(dst, src *cleanPeer) {
 	heroRep := ue5.NewRepWriter()
 	heroRep.WriteBool(ue5.RepActorReplicateMovement, true)
 	heroRep.WriteRole(ue5.RepActorRemoteRole, ue5.RoleSimulatedProxy)
-	heroRep.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
-	heroRep.WriteObjectGUID(ue5.RepPawnPlayerState, psGUID)
-	heroRep.WriteUint8(ue5.RepCharacterReplicatedMovementMode, moveMode)
 	heroRep.WriteRepMovement(ue5.RepActorReplicatedMovement, ue5.RepMovement{
 		Location:       pos,
 		LinearVelocity: vel,
 		Rotation:       rot,
 	})
+	heroRep.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
+	heroRep.WriteObjectGUID(ue5.RepPawnPlayerState, psGUID)
+	heroRep.WriteUint8(ue5.RepCharacterReplicatedMovementMode, moveMode)
+	heroRep.WriteEnumBits(ue5.RepPlayerLoadedType, ue5.PlayerLoadedHot, 2)
 	heroData, heroBits := heroRep.Finish()
 	heroTail, heroTailBits := ue5.BuildDungeonsCharacterChannelOpenTail(tagPlayerDefinition)
 	s.sendBunch(dst, ue5.BuildActorOpenBunch(heroCh, heroSeq, heroExports, ue5.NewActorParams{

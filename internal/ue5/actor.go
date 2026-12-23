@@ -729,8 +729,12 @@ func ParseActorContentBlocks(data []byte, dataBits int, hasPackageMapExports boo
 }
 
 // RepWriter builds a UE 5.6 FRepLayout::SendProperties payload (0x30e52d0).
+// FRepLayout::ReceiveProperties (0x30e7428) scans commands linearly by
+// RelativeHandle and requires WaitingHandle == 0 at end of payload, so
+// handles MUST be written in strictly ascending order.
 type RepWriter struct {
-	w *BitWriter
+	w          *BitWriter
+	lastHandle uint32
 }
 
 // NewRepWriter starts a new RepLayout property payload with bDoChecksum = 0.
@@ -740,8 +744,16 @@ func NewRepWriter() *RepWriter {
 	return &RepWriter{w: w}
 }
 
-func (rw *RepWriter) WriteBool(handle uint32, v bool) {
+func (rw *RepWriter) writeHandle(handle uint32) {
+	if handle == 0 || handle <= rw.lastHandle {
+		panic("ue5.RepWriter: handles must be written in strictly ascending 1-based order")
+	}
+	rw.lastHandle = handle
 	rw.w.WriteIntPacked(handle)
+}
+
+func (rw *RepWriter) WriteBool(handle uint32, v bool) {
+	rw.writeHandle(handle)
 	if v {
 		rw.w.WriteBit(1)
 	} else {
@@ -750,19 +762,19 @@ func (rw *RepWriter) WriteBool(handle uint32, v bool) {
 }
 
 func (rw *RepWriter) WriteRole(handle uint32, role uint8) {
-	rw.w.WriteIntPacked(handle)
+	rw.writeHandle(handle)
 	rw.w.WriteBits(uint64(role&3), 3)
 }
 
 // WriteEnumBits writes a replicated UEnum property using the exact bit width
 // computed by FByteProperty::NetSerializeItem (0x42ae48: 64 - clz(MaxEnumValue)).
 func (rw *RepWriter) WriteEnumBits(handle uint32, val uint8, numBits int) {
-	rw.w.WriteIntPacked(handle)
+	rw.writeHandle(handle)
 	rw.w.WriteBits(uint64(val), numBits)
 }
 
 func (rw *RepWriter) WriteObjectGUID(handle uint32, guid uint64) {
-	rw.w.WriteIntPacked(handle)
+	rw.writeHandle(handle)
 	rw.w.WriteIntPacked64(guid)
 }
 
@@ -771,7 +783,7 @@ func (rw *RepWriter) WriteObjectGUID(handle uint32, guid uint64) {
 // uint16 ArrayNum, then 1-based element index + IntPacked64 GUID, terminated
 // by packed 0).
 func (rw *RepWriter) WriteObjectArray(handle uint32, guids []uint64) {
-	rw.w.WriteIntPacked(handle)
+	rw.writeHandle(handle)
 	rw.w.WriteUint16(uint16(len(guids)))
 	for i, g := range guids {
 		rw.w.WriteIntPacked(uint32(i + 1))
@@ -788,19 +800,19 @@ func (rw *RepWriter) WriteGameplayAttributeData(baseHandle uint32, baseVal, curV
 }
 
 func (rw *RepWriter) WriteUint8(handle uint32, v uint8) {
-	rw.w.WriteIntPacked(handle)
+	rw.writeHandle(handle)
 	rw.w.WriteUint8(v)
 }
 
 func (rw *RepWriter) WriteInt32(handle uint32, v int32) {
-	rw.w.WriteIntPacked(handle)
+	rw.writeHandle(handle)
 	rw.w.WriteInt32(v)
 }
 
 // WriteRepMovement serializes AActor::ReplicatedMovement (handle 12, verified
 // against FRepMovement::NetSerialize at 0x2bb73d0 for EngineNetVer 42 >= 35).
 func (rw *RepWriter) WriteRepMovement(handle uint32, m RepMovement) {
-	rw.w.WriteIntPacked(handle)
+	rw.writeHandle(handle)
 	rw.w.WriteBits(0, 4) // bSimulatedPhysicSleep=0, bRepPhysics=0, bRepServerFrame=0, bRepServerPhysicsHandle=0
 	WritePackedVectorLWC(rw.w, m.Location)
 	WriteRotatorCompressedByte(rw.w, m.Rotation)
@@ -809,24 +821,24 @@ func (rw *RepWriter) WriteRepMovement(handle uint32, m RepMovement) {
 }
 
 func (rw *RepWriter) WriteFloat32(handle uint32, v float32) {
-	rw.w.WriteIntPacked(handle)
+	rw.writeHandle(handle)
 	rw.w.WriteUint32(math.Float32bits(v))
 }
 
 func (rw *RepWriter) WriteFloat64(handle uint32, v float64) {
-	rw.w.WriteIntPacked(handle)
+	rw.writeHandle(handle)
 	rw.w.WriteFloat64(v)
 }
 
 func (rw *RepWriter) WriteFString(handle uint32, s string) {
-	rw.w.WriteIntPacked(handle)
+	rw.writeHandle(handle)
 	rw.w.WriteFString(s)
 }
 
 // WriteUniqueNetIDRepl writes a Spicewood FUniqueNetIdRepl matching the live
 // Switch v1.2.2.0 wire encoding (EncodingFlags=0xF8 TypeHash::Other + Type + ID).
 func (rw *RepWriter) WriteUniqueNetIDRepl(handle uint32, ossType, id string) {
-	rw.w.WriteIntPacked(handle)
+	rw.writeHandle(handle)
 	if id == "" {
 		rw.w.WriteUint8(0x03) // IsEncoded=1 | IsEmpty=1 (0x2eade50)
 		return
@@ -901,20 +913,20 @@ func (w *BitWriter) WriteGameplayTagContainer(tags []string) {
 
 // WriteGameplayTag writes a single FGameplayTag property inside FRepLayout.
 func (rw *RepWriter) WriteGameplayTag(handle uint32, tag string) {
-	rw.w.WriteIntPacked(handle)
+	rw.writeHandle(handle)
 	rw.w.WriteGameplayTag(tag)
 }
 
 // WriteGameplayTagContainer writes an FGameplayTagContainer property inside FRepLayout.
 func (rw *RepWriter) WriteGameplayTagContainer(handle uint32, tags []string) {
-	rw.w.WriteIntPacked(handle)
+	rw.writeHandle(handle)
 	rw.w.WriteGameplayTagContainer(tags)
 }
 
 // WriteMinimalReplicationTagCountMap serializes a Spicewood FMinimalReplicationTagCountMap
 // property (verified against 0x3b94f80 and DefaultGame.ini MinimalReplicationTagCountBits=10).
 func (rw *RepWriter) WriteMinimalReplicationTagCountMap(handle uint32, tags []string) {
-	rw.w.WriteIntPacked(handle)
+	rw.writeHandle(handle)
 	rw.w.WriteBits(uint64(len(tags)), MinimalReplicationTagCountBits)
 	for _, tag := range tags {
 		rw.w.WriteGameplayTag(tag)
@@ -938,16 +950,20 @@ type GameplayAbilitySpec struct {
 // USWAbilitySystemComponent).
 //
 // Verified against Switch v1.2.2.0 main.elf:
-//   - FRepLayout::SendCustomDeltaProperty (0x30eaaf4) / ReceiveCustomDeltaProperty
-//     (0x30eaca4): 1 leading bit bSupportsFastArrayDeltaStructSerialization = 1.
-//   - FFastArraySerializer ctor (0x3b74708) leaves DeltaFlags = 0 (HasDeltaBeenRequested
-//     is never set on ActivatableAbilities), so 0x3b40df0 always takes Path B
-//     (INetSerializeCB::NetSerializeStruct 0x2b32e10 -> FRepLayout::SerializeProperties_r
-//     0x30e55a0 + SerializeArray 0x30ee5b0): flat sequential non-RepSkip fields of
-//     FGameplayAbilitySpec (0x8e06060) with no handles or bHasData bit.
+//   - FFastArraySerializer ctor (0x109c424) initializes DeltaFlags = 2
+//     (HasDeltaBeenRequested bit 1 = 1).
+//   - FRepLayout::ReceiveCustomDeltaProperty (0x30eaca4 line 55) reads 1 leading
+//     bit into Parms.bSupportsFastArrayDeltaStructSerialization (x2+0x4f).
+//   - FGameplayAbilitySpecContainer::NetDeltaSerialize (0x3aad218 line 543)
+//     branches to Path A (DeltaSerializeStructs) when (DeltaFlags&2)!=0 &&
+//     bSupportsFastArrayDeltaStructSerialization!=0; writing 0 forces Path B
+//     (ReadDeltaHeader 0x33919b0 + INetSerializeCB::NetSerializeStruct 0x2b32e10
+//     -> FRepLayout::SerializeProperties_r 0x30e55a0 + SerializeArray 0x30ee5b0):
+//     flat sequential non-RepSkip fields of FGameplayAbilitySpec (0x8e06060)
+//     with no handles or bHasData bit.
 func BuildActivatableAbilitiesDeltaPayload(arrayRepKey int32, specs []GameplayAbilitySpec) ([]byte, int) {
 	w := NewBitWriter(512 + len(specs)*256)
-	w.WriteBit(1)                   // ReceiveCustomDeltaProperty (0x30eaca4, EngineNetVer>=11): bSupportsFastArrayDeltaStructSerialization = 1
+	w.WriteBit(0)                   // ReceiveCustomDeltaProperty (0x30eaca4): bSupportsFastArrayDeltaStructSerialization = 0 -> Path B (NetSerializeStruct)
 	w.WriteInt32(arrayRepKey)       // ArrayReplicationKey
 	w.WriteInt32(-1)                // BaseReplicationKey (-1 = full initial sync)
 	w.WriteInt32(0)                 // NumDeletes
@@ -1192,13 +1208,14 @@ type InventorySlotEntry struct {
 
 // BuildInventoryReplicatedItemsDeltaPayload encodes an FFastArraySerializer
 // delta payload for UInventoryManagerComponent::ReplicatedItems (FieldNetIndex=2,
-// MaxNetFieldIndex=12). Like ActivatableAbilities, FSlotEntryContainerReplicated
-// leaves DeltaFlags=0 (HasDeltaBeenRequested unset), so 0x5209d80 always takes
-// Path B (NetSerializeStruct 0x2b32e10 -> 0x30e55a0 + 0x30ee5b0): flat sequential
-// fields of FSlotEntry (0x93e8e50) with no handles or bHasData bit.
+// MaxNetFieldIndex=12). Writing bSupportsFastArrayDeltaStructSerialization = 0
+// keeps FSlotEntryContainerReplicated::NetDeltaSerialize (0x5209d80 line 599)
+// on Path B (ReadDeltaHeader 0x4542e80 + NetSerializeStruct 0x2b32e10 ->
+// 0x30e55a0 + 0x30ee5b0): flat sequential fields of FSlotEntry (0x93e8e50)
+// with no handles or bHasData bit.
 func BuildInventoryReplicatedItemsDeltaPayload(arrayRepKey int32, slots []InventorySlotEntry) ([]byte, int) {
 	w := NewBitWriter(512 + len(slots)*256)
-	w.WriteBit(1) // ReceiveCustomDeltaProperty (0x30eaca4, EngineNetVer>=11): bSupportsFastArrayDeltaStructSerialization = 1
+	w.WriteBit(0) // ReceiveCustomDeltaProperty (0x30eaca4): bSupportsFastArrayDeltaStructSerialization = 0 -> Path B (NetSerializeStruct)
 	w.WriteInt32(arrayRepKey)
 	w.WriteInt32(-1)
 	w.WriteInt32(0)

@@ -199,15 +199,15 @@ func TestDungeonsCharacterChannelOpenTailLayout(t *testing.T) {
 
 func TestRepWriterAndContentBlock(t *testing.T) {
 	rw := NewRepWriter()
-	rw.WriteBool(RepGameStateReplicatedHasBegun, true)
-	rw.WriteRole(RepActorRole, RoleAuthority)
 	rw.WriteRole(RepActorRemoteRole, RoleSimulatedProxy)
+	rw.WriteRole(RepActorRole, RoleAuthority)
 	rw.WriteObjectGUID(RepGameStateGameModeClass, 7)
 	rw.WriteInt32(RepPlayerStatePlayerID, 42)
+	rw.WriteBool(RepGameStateReplicatedHasBegun, true)
 	rw.WriteFloat32(RepGameStateWorldTimeSeconds, 12.5)
 	rw.WriteFloat64(RepGameStateWorldTimeSecondsDbl, 12.5)
-	rw.WriteFString(RepPlayerStatePlayerNamePrivate, "Tobagin")
 	rw.WriteUniqueNetIDRepl(RepPlayerStateUniqueID, "SPICEWOOD", "uuid-1234")
+	rw.WriteFString(RepPlayerStatePlayerNamePrivate, "Tobagin")
 	repBytes, repBits := rw.Finish()
 
 	// Verify content block wrapper + RepLayout bit-exact decoding.
@@ -226,23 +226,17 @@ func TestRepWriterAndContentBlock(t *testing.T) {
 	if bDoChecksum != 0 {
 		t.Fatalf("expected bDoChecksum=0, got %d", bDoChecksum)
 	}
-	// Handle 18 (bool true)
+	// Handle 5 (RoleSimulatedProxy=1, 3 bits for EngineNetVer > 16)
 	h, _ := cr.ReadIntPacked()
-	bv, _ := cr.ReadBit()
-	if h != RepGameStateReplicatedHasBegun || bv != 1 {
-		t.Fatalf("bool mismatch: h=%d v=%d", h, bv)
+	rv, _ := cr.ReadBits(3)
+	if h != RepActorRemoteRole || rv != uint64(RoleSimulatedProxy) {
+		t.Fatalf("remote role mismatch: h=%d v=%d", h, rv)
 	}
 	// Handle 14 (RoleAuthority=3, 3 bits for EngineNetVer > 16)
 	h, _ = cr.ReadIntPacked()
-	rv, _ := cr.ReadBits(3)
+	rv, _ = cr.ReadBits(3)
 	if h != RepActorRole || rv != uint64(RoleAuthority) {
 		t.Fatalf("role mismatch: h=%d v=%d", h, rv)
-	}
-	// Handle 5 (RoleSimulatedProxy=1, 3 bits for EngineNetVer > 16)
-	h, _ = cr.ReadIntPacked()
-	rv, _ = cr.ReadBits(3)
-	if h != RepActorRemoteRole || rv != uint64(RoleSimulatedProxy) {
-		t.Fatalf("remote role mismatch: h=%d v=%d", h, rv)
 	}
 	// Handle 16 (ObjectGUID=7)
 	h, _ = cr.ReadIntPacked()
@@ -256,6 +250,12 @@ func TestRepWriterAndContentBlock(t *testing.T) {
 	if h != RepPlayerStatePlayerID || i32 != 42 {
 		t.Fatalf("int32 mismatch: h=%d v=%d", h, i32)
 	}
+	// Handle 18 (bool true)
+	h, _ = cr.ReadIntPacked()
+	bv, _ := cr.ReadBit()
+	if h != RepGameStateReplicatedHasBegun || bv != 1 {
+		t.Fatalf("bool mismatch: h=%d v=%d", h, bv)
+	}
 	// Handle 19 (float32=12.5)
 	h, _ = cr.ReadIntPacked()
 	u32, _ := cr.ReadUint32()
@@ -268,12 +268,6 @@ func TestRepWriterAndContentBlock(t *testing.T) {
 	if h != RepGameStateWorldTimeSecondsDbl || f64 != 12.5 {
 		t.Fatalf("float64 mismatch: h=%d v=%v", h, f64)
 	}
-	// Handle 26 (FString="Tobagin")
-	h, _ = cr.ReadIntPacked()
-	str, _ := cr.ReadFString()
-	if h != RepPlayerStatePlayerNamePrivate || str != "Tobagin" {
-		t.Fatalf("fstring mismatch: h=%d v=%q", h, str)
-	}
 	// Handle 25 (UniqueNetIdRepl)
 	h, _ = cr.ReadIntPacked()
 	encFlags, _ := cr.ReadUint8()
@@ -281,6 +275,12 @@ func TestRepWriterAndContentBlock(t *testing.T) {
 	uid, _ := cr.ReadFString()
 	if h != RepPlayerStateUniqueID || encFlags != 0xF8 || ossType != "SPICEWOOD" || uid != "uuid-1234" {
 		t.Fatalf("unique id mismatch: h=%d flags=%#x oss=%q id=%q", h, encFlags, ossType, uid)
+	}
+	// Handle 26 (FString="Tobagin")
+	h, _ = cr.ReadIntPacked()
+	str, _ := cr.ReadFString()
+	if h != RepPlayerStatePlayerNamePrivate || str != "Tobagin" {
+		t.Fatalf("fstring mismatch: h=%d v=%q", h, str)
 	}
 	// Terminator handle=0
 	h, _ = cr.ReadIntPacked()
@@ -298,8 +298,8 @@ func TestActorOpenBunchAndSplitRoundTrip(t *testing.T) {
 		{GUID: 5, OuterGUID: 3, Path: "Default__SpicewoodGASGameState"},
 	}
 	rw := NewRepWriter()
-	rw.WriteRole(RepActorRole, RoleAuthority)
 	rw.WriteRole(RepActorRemoteRole, RoleSimulatedProxy)
+	rw.WriteRole(RepActorRole, RoleAuthority)
 	rw.WriteBool(RepGameStateReplicatedHasBegun, true)
 	repData, repBits := rw.Finish()
 
@@ -794,7 +794,7 @@ func TestActivatableAbilitiesAndASCActivationRPC(t *testing.T) {
 	numDel, _ := r.ReadInt32()
 	numChg, _ := r.ReadInt32()
 	elemID, _ := r.ReadInt32()
-	if supportsDelta != 1 || repKey != 1 || baseKey != -1 || numDel != 0 || numChg != 1 || elemID != 1 {
+	if supportsDelta != 0 || repKey != 1 || baseKey != -1 || numDel != 0 || numChg != 1 || elemID != 1 {
 		t.Fatalf("FastArray header mismatch: supportsDelta=%d rep=%d base=%d del=%d chg=%d id=%d", supportsDelta, repKey, baseKey, numDel, numChg, elemID)
 	}
 	// Path B (NetSerializeStruct 0x2b32e10 -> 0x30e55a0): flat sequential fields.
@@ -857,4 +857,24 @@ func TestInventoryManagerDynamicSubobjectWithCustomDelta(t *testing.T) {
 	if !b.Reliable || !b.HasPackageMapExports || b.ChIndex != 7 || b.DataBits <= 0 {
 		t.Fatalf("unexpected inventory bunch: %+v", b)
 	}
+	r := NewBitReader(delta, deltaBits)
+	supportsDelta, _ := r.ReadBit()
+	repKey, _ := r.ReadInt32()
+	baseKey, _ := r.ReadInt32()
+	numDel, _ := r.ReadInt32()
+	numChg, _ := r.ReadInt32()
+	if supportsDelta != 0 || repKey != 1 || baseKey != -1 || numDel != 0 || numChg != 1 {
+		t.Fatalf("Inventory FastArray header mismatch: supportsDelta=%d rep=%d base=%d del=%d chg=%d", supportsDelta, repKey, baseKey, numDel, numChg)
+	}
+}
+
+func TestRepWriterEnforcesAscendingHandles(t *testing.T) {
+	defer func() {
+		if r := recover(); r == nil {
+			t.Fatalf("expected panic on out-of-order RepWriter handle")
+		}
+	}()
+	rw := NewRepWriter()
+	rw.WriteUint8(RepCharacterReplicatedMovementMode, MoveModeWalking)
+	rw.WriteRepMovement(RepActorReplicatedMovement, RepMovement{})
 }
