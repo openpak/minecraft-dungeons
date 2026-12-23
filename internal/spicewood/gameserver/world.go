@@ -235,15 +235,13 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	pcPossessSeq := peer.nextChSeqLocked(pcCh)
 	// 6. ClientRestart(heroGUID) RPC on PC to exit NAME_Spectating and bind Hero camera/input.
 	pcRestartSeq := peer.nextChSeqLocked(pcCh)
-	// 7. Spawn ATR_Movement subobject on Hero and initialize AbilitySystem (Owner/Avatar/SpawnedAttributes).
+	// 7. Export stably-named subobject "AbilitySystem" on Hero and initialize Owner/Avatar.
 	heroASCSeq := peer.nextChSeqLocked(heroCh)
-	atrExports := peer.collectExportsLocked(guidClassATRMovement)
 
 	psGUID := peer.playerStateGUID
 	pcGUID := peer.controllerGUID
 	heroGUID := peer.heroGUID
 	heroASCGUID := peer.heroASCGUID
-	heroMoveAttrGUID := peer.heroMoveAttrGUID
 	playerID := peer.playerID
 	uid := peer.primaryUserID
 	name := peer.displayName
@@ -295,13 +293,13 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	}, pcData, pcBits))
 
 	// Build & send 4: BP_PlayerCharacter_C (Hero)
+	// Note: AActor::ReplicatedMovement is COND_SimulatedOrPhysics in UE 5.6
+	// and is omitted on the owning AutonomousProxy Hero (NewActorParams already
+	// places the Hero at spawnPos); sending it with a mismatched
+	// RotationQuantizationLevel would desync RepLayout before Owner/Role/PlayerState.
 	heroRep := ue5.NewRepWriter()
 	heroRep.WriteBool(ue5.RepActorReplicateMovement, true)
 	heroRep.WriteRole(ue5.RepActorRemoteRole, ue5.RoleAutonomousProxy)
-	heroRep.WriteRepMovement(ue5.RepActorReplicatedMovement, ue5.RepMovement{
-		Location: pos,
-		Rotation: ue5.Rotator{Yaw: defaultOverworldYaw},
-	})
 	heroRep.WriteObjectGUID(ue5.RepActorOwner, pcGUID)
 	heroRep.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
 	heroRep.WriteObjectGUID(ue5.RepPawnPlayerState, psGUID)
@@ -325,40 +323,20 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	// Build & send 6: APlayerController::ClientRestart(heroGUID) RPC
 	s.sendBunch(peer, ue5.BuildClientRestartBunch(pcCh, pcRestartSeq, heroGUID))
 
-	// Build & send 7: Spawn dynamic ATR_Movement subobject on Hero (Outer=Hero)
-	// and bind BP_PlayerCharacter_C.AbilitySystem OwnerActor, AvatarActor, and
-	// SpawnedAttributes = [heroMoveAttrGUID]. UDungeonsCharacterMovementComponent
-	// (0x54fc5fc / 0x54fc72c) derives MaxWalkSpeed, GroundFriction, and RotationRate
-	// directly from ATR_Movement; without it MaxWalkSpeed == 0 and Hero cannot walk.
-	// Seed slightly offset values (+0.1%) so the post-possession canonical update
-	// is guaranteed to trigger every OnRep_Movement* delegate even under REPNOTIFY_OnChanged.
-	atrInit := ue5.NewRepWriter()
-	atrInit.WriteGameplayAttributeData(ue5.RepATRMovementSpeedBase, 701.0, 701.0)
-	atrInit.WriteGameplayAttributeData(ue5.RepATRMovementSpeedMultBase, 1.001, 1.001)
-	atrInit.WriteGameplayAttributeData(ue5.RepATRMovementFrictionBase, 1.001, 1.001)
-	atrInit.WriteGameplayAttributeData(ue5.RepATRMovementFrictionMultBase, 1.001, 1.001)
-	atrInit.WriteGameplayAttributeData(ue5.RepATRMovementRotationBase, 1.001, 1.001)
-	atrInit.WriteGameplayAttributeData(ue5.RepATRMovementRotationMultBase, 1.001, 1.001)
-	atrInit.WriteGameplayAttributeData(ue5.RepATRMovementGravityBase, 1.201, 1.201)
-	atrInit.WriteGameplayAttributeData(ue5.RepATRGravityScaleBase, 1.001, 1.001)
-	atrInit.WriteGameplayAttributeData(ue5.RepATRAirControlBase, 0.201, 0.201)
-	atrData, atrBits := atrInit.Finish()
-
-	ascExports := append(atrExports, ue5.NetGUIDExport{
+	// Build & send 7: Bind BP_PlayerCharacter_C.AbilitySystem subobject OwnerActor & AvatarActor.
+	// Do NOT overwrite SpawnedAttributes: BP_PlayerCharacter_C creates its own client
+	// attribute sets (ATR_Health, ATR_Movement, etc.) and replacing SpawnedAttributes
+	// wipes ATR_Health (black HUD heart).
+	ascExports := []ue5.NetGUIDExport{{
 		GUID:      heroASCGUID,
 		OuterGUID: heroGUID,
 		Path:      "AbilitySystem",
-	})
+	}}
 	ascInit := ue5.NewRepWriter()
 	ascInit.WriteObjectGUID(ue5.RepASCOwnerActor, heroGUID)
 	ascInit.WriteObjectGUID(ue5.RepASCAvatarActor, heroGUID)
-	ascInit.WriteObjectArray(ue5.RepASCSpawnedAttributes, []uint64{heroMoveAttrGUID})
 	ascData, ascBits := ascInit.Finish()
-	s.sendBunch(peer, ue5.BuildDynamicSubobjectBunch(
-		heroCh, heroASCSeq, ascExports,
-		heroMoveAttrGUID, guidClassATRMovement, atrData, atrBits,
-		heroASCGUID, ascData, ascBits,
-	))
+	s.sendBunch(peer, ue5.BuildSubobjectUpdateBunch(heroCh, heroASCSeq, ascExports, heroASCGUID, ascData, ascBits))
 
 	// Fallback timer: normally ServerAcknowledgePossession triggers dismissal
 	// immediately once the client finishes streaming Overworld sublevels (up to
@@ -429,14 +407,14 @@ func (s *session) replicateRemotePlayer(dst, src *cleanPeer) {
 	heroRep := ue5.NewRepWriter()
 	heroRep.WriteBool(ue5.RepActorReplicateMovement, true)
 	heroRep.WriteRole(ue5.RepActorRemoteRole, ue5.RoleSimulatedProxy)
+	heroRep.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
+	heroRep.WriteObjectGUID(ue5.RepPawnPlayerState, psGUID)
+	heroRep.WriteUint8(ue5.RepCharacterReplicatedMovementMode, moveMode)
 	heroRep.WriteRepMovement(ue5.RepActorReplicatedMovement, ue5.RepMovement{
 		Location:       pos,
 		LinearVelocity: vel,
 		Rotation:       rot,
 	})
-	heroRep.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
-	heroRep.WriteObjectGUID(ue5.RepPawnPlayerState, psGUID)
-	heroRep.WriteUint8(ue5.RepCharacterReplicatedMovementMode, moveMode)
 	heroData, heroBits := heroRep.Finish()
 	s.sendBunch(dst, ue5.BuildActorOpenBunch(heroCh, heroSeq, heroExports, ue5.NewActorParams{
 		ActorGUID:     heroGUID,
@@ -528,7 +506,6 @@ func (s *session) triggerTransitionDismiss(peer *cleanPeer, afterPossess bool) {
 		return
 	}
 	ascGUID := peer.heroASCGUID
-	moveAttrGUID := peer.heroMoveAttrGUID
 	addSeq := peer.nextChSeqLocked(heroCh)
 	uid := peer.primaryUserID
 	s.mu.Unlock()
@@ -549,10 +526,8 @@ func (s *session) triggerTransitionDismiss(peer *cleanPeer, afterPossess bool) {
 		"party", s.partyID, "user", uid, "heroCh", heroCh, "ascGUID", ascGUID, "afterPossess", afterPossess)
 
 	// Step 2: 300ms later, clear SW.State.TransitionScreenRequested and
-	// SW.State.Movement.Immovable (keeping SW.State.Life.Alive active) AND push
-	// canonical ATR_Movement attribute values (700.0 / 1.0 / 1.2) so every
-	// OnRep_Movement* delegate refreshes UDungeonsCharacterMovementComponent
-	// MaxWalkSpeed, GroundFriction, RotationRate, and GravityScale after BeginPlay.
+	// SW.State.Movement.Immovable (keeping SW.State.Life.Alive active) to fire
+	// WorldTransitionEnd AND SW.StateTree.Event.EnableAllInput on PC->InputStateMachine.
 	time.AfterFunc(300*time.Millisecond, func() {
 		select {
 		case <-s.stopCh:
@@ -568,29 +543,13 @@ func (s *session) triggerTransitionDismiss(peer *cleanPeer, afterPossess bool) {
 		clearSeq := peer.nextChSeqLocked(ch)
 		s.mu.Unlock()
 
-		atrCanon := ue5.NewRepWriter()
-		atrCanon.WriteGameplayAttributeData(ue5.RepATRMovementSpeedBase, 700.0, 700.0)
-		atrCanon.WriteGameplayAttributeData(ue5.RepATRMovementSpeedMultBase, 1.0, 1.0)
-		atrCanon.WriteGameplayAttributeData(ue5.RepATRMovementFrictionBase, 1.0, 1.0)
-		atrCanon.WriteGameplayAttributeData(ue5.RepATRMovementFrictionMultBase, 1.0, 1.0)
-		atrCanon.WriteGameplayAttributeData(ue5.RepATRMovementRotationBase, 1.0, 1.0)
-		atrCanon.WriteGameplayAttributeData(ue5.RepATRMovementRotationMultBase, 1.0, 1.0)
-		atrCanon.WriteGameplayAttributeData(ue5.RepATRMovementGravityBase, 1.2, 1.2)
-		atrCanon.WriteGameplayAttributeData(ue5.RepATRGravityScaleBase, 1.0, 1.0)
-		atrCanon.WriteGameplayAttributeData(ue5.RepATRAirControlBase, 0.2, 0.2)
-		atrCanonData, atrCanonBits := atrCanon.Finish()
-
 		clearRep := ue5.NewRepWriter()
 		clearRep.WriteMinimalReplicationTagCountMap(ue5.RepASCReplicatedLooseTags, []string{tagLifeAlive})
 		clearData, clearBits := clearRep.Finish()
-		s.sendBunch(peer, ue5.BuildDynamicSubobjectBunch(
-			ch, clearSeq, nil,
-			moveAttrGUID, guidClassATRMovement, atrCanonData, atrCanonBits,
-			ascGUID, clearData, clearBits,
-		))
+		s.sendBunch(peer, ue5.BuildSubobjectUpdateBunch(ch, clearSeq, nil, ascGUID, clearData, clearBits))
 
-		s.broker.log.Info("spicewood transition & immovable tags cleared (WorldTransitionEnd + EnableAllInput + ATR_Movement active)",
-			"party", s.partyID, "user", uid, "heroCh", ch, "ascGUID", ascGUID, "moveAttrGUID", moveAttrGUID, "afterPossess", afterPossess)
+		s.broker.log.Info("spicewood transition & immovable tags cleared (WorldTransitionEnd + EnableAllInput, Life.Alive active)",
+			"party", s.partyID, "user", uid, "heroCh", ch, "ascGUID", ascGUID, "afterPossess", afterPossess)
 	})
 }
 
