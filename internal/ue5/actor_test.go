@@ -770,3 +770,89 @@ func TestDynamicSubobjectAndATRMovementLayout(t *testing.T) {
 			chk2, ho, og, ha, arrLen, idx1, el1, arrTerm, term2, r.BitsLeft())
 	}
 }
+
+func TestActivatableAbilitiesAndASCActivationRPC(t *testing.T) {
+	// 1. ActivatableAbilities FastArray delta payload + CustomDelta subobject bunch.
+	delta, deltaBits := BuildActivatableAbilitiesDeltaPayload(1, []GameplayAbilitySpec{
+		{
+			Handle:             1,
+			AbilityCDOGUID:     31,
+			Level:              1,
+			InputID:            -1,
+			SourceObjectGUID:   8,
+			DynamicAbilityTags: []string{"SW.Input.DodgeForward", "SW.AbilityCallsign.ForwardRoll"},
+		},
+	})
+	b := BuildSubobjectFieldBunch(7, 10, nil, 101, FieldASCActivatableAbilities, ASCMaxNetFieldIndex, delta, deltaBits)
+	if !b.Reliable || b.ChIndex != 7 || b.ChSequence != 10 {
+		t.Fatalf("unexpected subobject field bunch: %+v", b)
+	}
+	r := NewBitReader(delta, deltaBits)
+	repKey, _ := r.ReadInt32()
+	baseKey, _ := r.ReadInt32()
+	numDel, _ := r.ReadInt32()
+	numChg, _ := r.ReadInt32()
+	elemID, _ := r.ReadInt32()
+	if repKey != 1 || baseKey != -1 || numDel != 0 || numChg != 1 || elemID != 1 {
+		t.Fatalf("FastArray header mismatch: rep=%d base=%d del=%d chg=%d id=%d", repKey, baseKey, numDel, numChg, elemID)
+	}
+	ck, _ := r.ReadBit()
+	h1, _ := r.ReadIntPacked()
+	v1, _ := r.ReadInt32()
+	h2, _ := r.ReadIntPacked()
+	v2, _ := r.ReadIntPacked64()
+	if ck != 0 || h1 != 1 || v1 != 1 || h2 != 2 || v2 != 31 {
+		t.Fatalf("AbilitySpec leading fields mismatch: ck=%d h1=%d v1=%d h2=%d v2=%d", ck, h1, v1, h2, v2)
+	}
+
+	// 2. ServerTryActivateAbility -> ClientActivateAbilitySucceed round-trip.
+	pw := NewBitWriter(128)
+	pw.WriteBit(1)
+	pw.WriteInt32(4) // Handle = 4 (GA_Roll)
+	pw.WriteBit(1)   // InputPressed = true
+	pw.WriteBit(1)   // PredictionKey present
+	WritePredictionKey(pw, PredictionKey{Current: 42, IsServerInitiated: false})
+
+	gotH, gotPressed, gotPK, err := ParseServerTryActivateAbility(pw.Bytes(), pw.NumBits())
+	if err != nil {
+		t.Fatalf("ParseServerTryActivateAbility: %v", err)
+	}
+	if gotH != 4 || !gotPressed || gotPK.Current != 42 || gotPK.IsServerInitiated {
+		t.Fatalf("ServerTryActivateAbility mismatch: h=%d pressed=%v pk=%+v", gotH, gotPressed, gotPK)
+	}
+
+	ack := BuildASCClientActivateAbilitySucceedBunch(7, 11, 101, gotH, gotPK)
+	if !ack.Reliable || ack.ChIndex != 7 || ack.ChSequence != 11 {
+		t.Fatalf("unexpected ClientActivateAbilitySucceed bunch: %+v", ack)
+	}
+}
+
+func TestInventoryManagerDynamicSubobjectWithCustomDelta(t *testing.T) {
+	invRep := NewRepWriter()
+	invRep.WriteBool(RepComponentIsActive, true)
+	invRep.WriteBool(RepComponentReplicates, true)
+	invRepData, invRepBits := invRep.Finish()
+
+	delta, deltaBits := BuildInventoryReplicatedItemsDeltaPayload(1, []InventorySlotEntry{{
+		SlotTag: "SW.ItemSlot.Equipment.MeleeWeapon",
+		Items: []InventoryEntry{{
+			ItemData: ItemData{
+				TypeTag:        "SW.Item.Sword",
+				SessionUID:     1001,
+				OwningPlayerID: 1,
+				RarityTag:      "SW.Rarity.Common",
+				ItemPower:      1,
+				Level:          1,
+			},
+			StackCount:   1,
+			EquippedSlot: "SW.ItemSlot.Equipment.MeleeWeapon",
+		}},
+	}})
+	b := BuildDynamicSubobjectWithCustomDeltaBunch(7, 12, []NetGUIDExport{
+		{GUID: 25, OuterGUID: 0, Path: "/Script/InventorySystem"},
+		{GUID: 27, OuterGUID: 25, Path: "InventoryManagerComponent"},
+	}, 10, 27, invRepData, invRepBits, FieldInventoryReplicatedItems, InventoryMaxNetFieldIndex, delta, deltaBits)
+	if !b.Reliable || !b.HasPackageMapExports || b.ChIndex != 7 || b.DataBits <= 0 {
+		t.Fatalf("unexpected inventory bunch: %+v", b)
+	}
+}

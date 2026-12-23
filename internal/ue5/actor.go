@@ -59,6 +59,22 @@ const (
 	// and expands into 8 handles 20..27; verified from main.elf 0x8b1fd50..0x8b1fe90).
 	RepCharacterReplicatedMovementMode uint32 = 34
 
+	// ABaseCharacter (inherits ACharacter 1..52; RepRootMotion expands into 14 handles
+	// 37..50, followed by bIsCrouched=51 and bProxyIsJumpForceApplied=52).
+	RepBaseCharacterLookAtActor uint32 = 53
+	RepBaseCharacterWorldState  uint32 = 54 // ECharacterWorldState (2 bits: 0=InWorld)
+
+	// APlayerCharacter (inherits ABaseCharacter 1..54; verified from 0x94dbe48).
+	RepPlayerStateUI            uint32 = 55
+	RepPlayerLoadedType         uint32 = 56 // APlayerCharacterInternal_ELoadedType (2 bits: 0=NotLoaded, 1=LoadedIntroReady, 2=LoadedHot)
+	RepPlayerKnownSafePositions uint32 = 57
+	RepPlayerCarriedActor       uint32 = 58
+
+	// APlayerCharacterInternal_ELoadedType values (0x94d9fe0, max=2 -> 2 bits via 0x42ae48).
+	PlayerLoadedNotLoaded   uint8 = 0
+	PlayerLoadedIntroReady  uint8 = 1
+	PlayerLoadedHot         uint8 = 2
+
 	// UE 5.6 EMovementMode values for ACharacter::ReplicatedMovementMode.
 	MoveModeNone       uint8 = 0
 	MoveModeWalking    uint8 = 1
@@ -75,14 +91,48 @@ const (
 	// UGameplayTasksComponent (inherits UActorComponent 1..2; SimulatedTasks=3 at 0x8dfeed0).
 	RepGameplayTasksSimulatedTasks uint32 = 3
 
-	// UAbilitySystemComponent / USWAbilitySystemComponent (inherits UGameplayTasksComponent 1..3;
-	// all 14 CPF_Net props in 0x8e39b80..0x8e39c88 occupy 1 handle each, handles 4..17).
+	// UAbilitySystemComponent (inherits UGameplayTasksComponent 1..3; all 14 CPF_Net props
+	// in 0x8e39b80..0x8e39c88 occupy 1 handle each, handles 4..17).
 	RepASCOwnerActor               uint32 = 6
 	RepASCAvatarActor              uint32 = 7
+	RepASCActivatableAbilities     uint32 = 8
 	RepASCMinimalReplicationTags   uint32 = 14
 	RepASCSpawnedAttributes        uint32 = 15
 	RepASCReplicatedLooseTags      uint32 = 16
 	RepASCReplicatedPredictionKeys uint32 = 17
+
+	// USWAbilitySystemComponent (inherits UAbilitySystemComponent 1..17; verified 0x90e5740:
+	// SWAbilitySpecs expands into .Items=22 and .Owner=23).
+	RepASCSWReplicatedTags    uint32 = 21
+	RepASCSWAbilitySpecsItems uint32 = 22
+	RepASCSWAbilitySpecsOwner uint32 = 23
+	RepASCHasSpawned          uint32 = 25
+
+	// USWAbilitySystemComponent FClassNetCache indices (verified from 0x8e39b80 + 0x8e39cc0 +
+	// 0x90e5560 + 0x90e55e0: 2+1+14+34+7+2 = 60 total NetFields).
+	ASCMaxNetFieldIndex uint32 = 60
+
+	FieldASCActivatableAbilities               uint32 = 7  // FGameplayAbilitySpecContainer CustomDelta
+	RPCASCClientActivateAbilityFailed          uint32 = 17 // (FGameplayAbilitySpecHandle, FPredictionKey)
+	RPCASCClientActivateAbilitySucceed         uint32 = 18 // (FGameplayAbilitySpecHandle, FPredictionKey)
+	RPCASCClientActivateAbilitySucceedWithData uint32 = 19 // (FGameplayAbilitySpecHandle, FPredictionKey, FGameplayEventData)
+	RPCASCClientCancelAbility                  uint32 = 20
+	RPCASCClientEndAbility                     uint32 = 21
+	RPCASCServerAbilityRPCBatch                uint32 = 35
+	RPCASCServerCancelAbility                  uint32 = 36
+	RPCASCServerEndAbility                     uint32 = 40
+	RPCASCServerSetInputPressed                uint32 = 43
+	RPCASCServerSetInputReleased               uint32 = 44
+	RPCASCServerTryActivateAbility             uint32 = 49 // (FGameplayAbilitySpecHandle, bool, FPredictionKey)
+	RPCASCServerTryActivateAbilityWithData     uint32 = 50 // (FGameplayAbilitySpecHandle, bool, FPredictionKey, FGameplayEventData)
+
+	// UInventoryManagerComponent FClassNetCache indices (verified from 0x93ebaa0:
+	// UActorComponent 0..1 + 4 CPF_Net props 2..5 + 5 Net RPCs 6..10 = 11 total NetFields).
+	InventoryMaxNetFieldIndex     uint32 = 11
+	FieldInventoryReplicatedItems uint32 = 2 // FSlotEntryContainerReplicated CustomDelta
+
+	// GameplayTagContainer size bits from DefaultGameplayTags.ini: NumBitsForContainerSize=6.
+	GameplayTagContainerSizeBits = 6
 
 	// ATR_Movement (/Script/SpicewoodGAS.ATR_Movement, inherits USWAttributeSet -> UAttributeSet
 	// with 0 parent CPF_Net props; 18 FGameplayAttributeData fields sorted by offset 0x88..0x198,
@@ -700,6 +750,13 @@ func (rw *RepWriter) WriteRole(handle uint32, role uint8) {
 	rw.w.WriteBits(uint64(role&3), 3)
 }
 
+// WriteEnumBits writes a replicated UEnum property using the exact bit width
+// computed by FByteProperty::NetSerializeItem (0x42ae48: 64 - clz(MaxEnumValue)).
+func (rw *RepWriter) WriteEnumBits(handle uint32, val uint8, numBits int) {
+	rw.w.WriteIntPacked(handle)
+	rw.w.WriteBits(uint64(val), numBits)
+}
+
 func (rw *RepWriter) WriteObjectGUID(handle uint32, guid uint64) {
 	rw.w.WriteIntPacked(handle)
 	rw.w.WriteIntPacked64(guid)
@@ -811,7 +868,43 @@ func (r *BitReader) ReadFName() (string, error) {
 func (w *BitWriter) WriteGameplayTag(tag string) {
 	w.WriteBit(0) // bUseFastReplication = 0
 	w.WriteBit(0) // bUseDynamicReplication = 0
+	if tag == "" {
+		w.WriteBit(1)       // bHardcoded = 1
+		w.WriteIntPacked(0) // EName::NAME_None = 0
+		return
+	}
 	w.WriteFName(tag)
+}
+
+// WriteGameplayTagContainer serializes an FGameplayTagContainer (verified against
+// 0x25b3130 and DefaultGameplayTags.ini NumBitsForContainerSize=6):
+// 1-bit bEmpty; if 0, 6-bit tag count followed by packed FGameplayTag entries.
+func (w *BitWriter) WriteGameplayTagContainer(tags []string) {
+	if len(tags) == 0 {
+		w.WriteBit(1) // bEmpty = 1
+		return
+	}
+	w.WriteBit(0) // bEmpty = 0
+	n := len(tags)
+	if n > (1<<GameplayTagContainerSizeBits)-1 {
+		n = (1 << GameplayTagContainerSizeBits) - 1
+	}
+	w.WriteBits(uint64(n), GameplayTagContainerSizeBits)
+	for i := 0; i < n; i++ {
+		w.WriteGameplayTag(tags[i])
+	}
+}
+
+// WriteGameplayTag writes a single FGameplayTag property inside FRepLayout.
+func (rw *RepWriter) WriteGameplayTag(handle uint32, tag string) {
+	rw.w.WriteIntPacked(handle)
+	rw.w.WriteGameplayTag(tag)
+}
+
+// WriteGameplayTagContainer writes an FGameplayTagContainer property inside FRepLayout.
+func (rw *RepWriter) WriteGameplayTagContainer(handle uint32, tags []string) {
+	rw.w.WriteIntPacked(handle)
+	rw.w.WriteGameplayTagContainer(tags)
 }
 
 // WriteMinimalReplicationTagCountMap serializes a Spicewood FMinimalReplicationTagCountMap
@@ -821,6 +914,308 @@ func (rw *RepWriter) WriteMinimalReplicationTagCountMap(handle uint32, tags []st
 	rw.w.WriteBits(uint64(len(tags)), MinimalReplicationTagCountBits)
 	for _, tag := range tags {
 		rw.w.WriteGameplayTag(tag)
+	}
+}
+
+// GameplayAbilitySpec models one replicated FGameplayAbilitySpec entry in
+// UAbilitySystemComponent::ActivatableAbilities (verified against 0x8e06060
+// and FGameplayAbilitySpecContainer::NetDeltaSerialize 0x3aad218).
+type GameplayAbilitySpec struct {
+	Handle             int32    // FGameplayAbilitySpecHandle::Handle (1-based)
+	AbilityCDOGUID     uint64   // Static odd NetGUID of Default__GA_*
+	Level              int32    // Ability level (typically 1)
+	InputID            int32    // Legacy InputID (typically -1)
+	SourceObjectGUID   uint64   // Typically Hero ActorGUID
+	DynamicAbilityTags []string // EnhancedInputTag / AbilityCallsign tags
+}
+
+// BuildActivatableAbilitiesDeltaPayload encodes an FFastArraySerializer delta
+// payload for UAbilitySystemComponent::ActivatableAbilities (FieldNetIndex=7 on
+// USWAbilitySystemComponent, verified against 0x33919b0 ReadDeltaHeader and
+// 0x3aad218 NetDeltaSerialize).
+func BuildActivatableAbilitiesDeltaPayload(arrayRepKey int32, specs []GameplayAbilitySpec) ([]byte, int) {
+	w := NewBitWriter(512 + len(specs)*256)
+	w.WriteInt32(arrayRepKey)       // ArrayReplicationKey
+	w.WriteInt32(-1)                // BaseReplicationKey (-1 = full initial sync)
+	w.WriteInt32(0)                 // NumDeletes
+	w.WriteInt32(int32(len(specs))) // NumChanged
+	for i, sp := range specs {
+		elemID := int32(i + 1)
+		w.WriteInt32(elemID) // ReplicationID
+		item := NewRepWriter()
+		item.WriteInt32(1, sp.Handle)            // Handle.Handle
+		item.WriteObjectGUID(2, sp.AbilityCDOGUID) // Ability (UGameplayAbility* CDO)
+		item.WriteInt32(3, sp.Level)             // Level
+		item.WriteInt32(4, sp.InputID)           // InputID
+		if sp.SourceObjectGUID != 0 {
+			item.WriteObjectGUID(5, sp.SourceObjectGUID) // SourceObject
+		}
+		if len(sp.DynamicAbilityTags) > 0 {
+			item.WriteGameplayTagContainer(6, sp.DynamicAbilityTags) // DynamicAbilityTags
+		}
+		itemBytes, itemBits := item.Finish()
+		writePayloadBits(w, itemBytes, itemBits)
+	}
+	return w.Bytes(), w.NumBits()
+}
+
+// PredictionKey models UE 5.6 FPredictionKey (verified against 0x3b972b0 for
+// EngineNetVer=42 > 33 where DeprecatedBasePredictionKey omits bHasBase).
+type PredictionKey struct {
+	Current           uint16
+	IsServerInitiated bool
+}
+
+// ReadPredictionKey decodes FPredictionKey::NetSerialize (0x3b972b0, EngineNetVer=42).
+func ReadPredictionKey(r *BitReader) (PredictionKey, error) {
+	valid, err := r.ReadBit()
+	if err != nil {
+		return PredictionKey{}, err
+	}
+	srvInit, err := r.ReadBit()
+	if err != nil {
+		return PredictionKey{}, err
+	}
+	pk := PredictionKey{IsServerInitiated: srvInit != 0}
+	if valid != 0 {
+		cur, err := r.ReadUint16()
+		if err != nil {
+			return PredictionKey{}, err
+		}
+		pk.Current = cur
+	}
+	return pk, nil
+}
+
+// WritePredictionKey encodes FPredictionKey::NetSerialize (0x3b972b0, EngineNetVer=42).
+func WritePredictionKey(w *BitWriter, pk PredictionKey) {
+	valid := pk.Current > 0
+	if valid {
+		w.WriteBit(1)
+	} else {
+		w.WriteBit(0)
+	}
+	if pk.IsServerInitiated {
+		w.WriteBit(1)
+	} else {
+		w.WriteBit(0)
+	}
+	if valid {
+		w.WriteUint16(pk.Current)
+	}
+}
+
+// ParseServerTryActivateAbility decodes the RPC parameter payload of
+// UAbilitySystemComponent::ServerTryActivateAbility (FieldNetIndex=49) or the
+// leading 3 parameters of ServerTryActivateAbilityWithEventData (FieldNetIndex=50).
+func ParseServerTryActivateAbility(paramPayload []byte, paramBits int) (handle int32, inputPressed bool, pk PredictionKey, err error) {
+	r := NewBitReader(paramPayload, paramBits)
+	// Param 0: FGameplayAbilitySpecHandle (struct with 1 int32 field Handle)
+	if has, e := r.ReadBit(); e != nil {
+		return 0, false, PredictionKey{}, e
+	} else if has != 0 {
+		h, e := r.ReadInt32()
+		if e != nil {
+			return 0, false, PredictionKey{}, e
+		}
+		handle = h
+	}
+	// Param 1: bool InputPressed (1 bit directly in UE5 RPC RepLayout)
+	if b, e := r.ReadBit(); e != nil {
+		return 0, false, PredictionKey{}, e
+	} else {
+		inputPressed = b != 0
+	}
+	// Param 2: FPredictionKey (custom NetSerialize)
+	if has, e := r.ReadBit(); e != nil {
+		return 0, false, PredictionKey{}, e
+	} else if has != 0 {
+		p, e := ReadPredictionKey(r)
+		if e != nil {
+			return 0, false, PredictionKey{}, e
+		}
+		pk = p
+	}
+	return handle, inputPressed, pk, nil
+}
+
+// BuildSubobjectFieldBunch builds a reliable ActorChannel bunch with a single
+// bHasRepLayout=0 content block on a stably-named default subobject (used for
+// CustomDelta properties such as AbilitySystem.ActivatableAbilities and
+// subobject RPCs such as AbilitySystem.ClientActivateAbilitySucceed).
+func BuildSubobjectFieldBunch(chIndex, chSeq uint32, exports []NetGUIDExport, subobjectGUID uint64, fieldNetIndex, maxFieldNetIndex uint32, payload []byte, payloadBits int) *Bunch {
+	blk := NewBitWriter(64 + payloadBits)
+	blk.WriteInt(fieldNetIndex, maxFieldNetIndex)
+	blk.WriteIntPacked(uint32(payloadBits))
+	writePayloadBits(blk, payload, payloadBits)
+
+	w := NewBitWriter(256 + blk.NumBits())
+	hasExports := len(exports) > 0
+	if hasExports {
+		WriteNetGUIDExports(w, exports)
+	}
+	WriteSubobjectContentBlock(w, false, subobjectGUID, true, blk.Bytes(), blk.NumBits())
+	return &Bunch{
+		Reliable:             true,
+		ChIndex:              chIndex,
+		HasPackageMapExports: hasExports,
+		ChSequence:           chSeq,
+		ChName:               "Actor",
+		Data:                 w.Bytes(),
+		DataBits:             w.NumBits(),
+	}
+}
+
+// BuildASCClientActivateAbilitySucceedBunch builds a reliable
+// UAbilitySystemComponent::ClientActivateAbilitySucceed(Handle, PredictionKey)
+// RPC bunch (FieldNetIndex=18 on USWAbilitySystemComponent) confirming a
+// client-predicted ability activation without rollback.
+func BuildASCClientActivateAbilitySucceedBunch(chIndex, chSeq uint32, ascGUID uint64, abilityHandle int32, pk PredictionKey) *Bunch {
+	pw := NewBitWriter(96)
+	// Param 0: FGameplayAbilitySpecHandle (non-default bit + int32)
+	if abilityHandle != 0 {
+		pw.WriteBit(1)
+		pw.WriteInt32(abilityHandle)
+	} else {
+		pw.WriteBit(0)
+	}
+	// Param 1: FPredictionKey (non-default bit + NetSerialize)
+	if pk.Current > 0 || pk.IsServerInitiated {
+		pw.WriteBit(1)
+		WritePredictionKey(pw, pk)
+	} else {
+		pw.WriteBit(0)
+	}
+	return BuildSubobjectFieldBunch(chIndex, chSeq, nil, ascGUID, RPCASCClientActivateAbilitySucceed, ASCMaxNetFieldIndex, pw.Bytes(), pw.NumBits())
+}
+
+// ItemData models Spicewood FItemData (verified against FItemData::NetSerialize
+// 0x4530684 and FItemProgression::NetSerialize 0x45abb60).
+type ItemData struct {
+	TypeTag         string // e.g. "SW.Item.Sword"
+	SessionUID      uint64 // unique per-session item ID
+	OwningPlayerID  int32  // 0 if unowned
+	RarityTag       string // e.g. "SW.Rarity.Common"
+	ItemPower       int32  // Base & current item power
+	Level           uint8  // 2-bit ItemProgression.CurrentLevel (0..3)
+	PickupTimestamp uint64
+}
+
+// WriteItemData serializes Spicewood FItemData::NetSerialize (0x4530684).
+func WriteItemData(w *BitWriter, it ItemData) {
+	w.WriteGameplayTag(it.TypeTag)
+	w.WriteUint64(it.SessionUID)
+	if it.OwningPlayerID != 0 {
+		w.WriteBit(1)
+		w.WriteInt32(it.OwningPlayerID)
+	} else {
+		w.WriteBit(0)
+	}
+	w.WriteGameplayTag(it.RarityTag)
+	w.WriteIntPacked(0)         // EffectsNum = 0
+	w.WriteUint8(0)             // EffectRerolls = 0
+	w.WriteInt32(it.ItemPower)  // ItemPower base (+0x5c)
+	w.WriteInt32(it.ItemPower)  // ItemPower current (+0x60)
+	// ItemProgression (0x45abb60): 2-bit CurrentLevel, 1-bit hasXP=0, 2-bit ArrayNum=0
+	w.WriteBits(uint64(it.Level&3), 2)
+	w.WriteBit(0) // CurrentXP == 0
+	w.WriteBits(0, 2) // LevelEffects ArrayNum = 0
+	// 3 tag-flag bits (g_b029c20, g_b029c28, g_b029c30)
+	w.WriteBit(0)
+	w.WriteBit(0)
+	w.WriteBit(0)
+	w.WriteBit(0)            // TargetSlotOverride = none
+	w.WriteGameplayTag("")   // DropSource = NAME_None
+	w.WriteBit(0)            // QuestSource = none
+	w.WriteUint64(it.PickupTimestamp)
+}
+
+// InventoryEntry models Spicewood FInventoryEntry (verified against 0x5209524).
+type InventoryEntry struct {
+	ItemData     ItemData
+	StackCount   int32  // 1 uses compact 0-bit default
+	EquippedSlot string // e.g. "SW.ItemSlot.Equipment.MeleeWeapon"
+}
+
+// WriteInventoryEntry serializes Spicewood FInventoryEntry::NetSerialize (0x5209524).
+func WriteInventoryEntry(w *BitWriter, e InventoryEntry) {
+	WriteItemData(w, e.ItemData)
+	if e.StackCount != 0 && e.StackCount != 1 {
+		w.WriteBit(1)
+		w.WriteInt32(e.StackCount)
+	} else {
+		w.WriteBit(0) // defaults to 1
+	}
+	if e.EquippedSlot != "" {
+		w.WriteBit(1)
+		w.WriteGameplayTag(e.EquippedSlot)
+	} else {
+		w.WriteBit(0)
+	}
+	w.WriteBit(0) // HasMetadata = 0
+}
+
+// InventorySlotEntry models one FSlotEntry inside
+// UInventoryManagerComponent::ReplicatedItems (0x93e8e50).
+type InventorySlotEntry struct {
+	SlotTag string // e.g. "SW.ItemSlot.Equipment.MeleeWeapon"
+	Items   []InventoryEntry
+}
+
+// BuildInventoryReplicatedItemsDeltaPayload encodes an FFastArraySerializer
+// delta payload for UInventoryManagerComponent::ReplicatedItems (FieldNetIndex=2,
+// MaxNetFieldIndex=11, verified against 0x93e8f10 and 0x93e8e50).
+func BuildInventoryReplicatedItemsDeltaPayload(arrayRepKey int32, slots []InventorySlotEntry) ([]byte, int) {
+	w := NewBitWriter(512 + len(slots)*256)
+	w.WriteInt32(arrayRepKey)
+	w.WriteInt32(-1)
+	w.WriteInt32(0)
+	w.WriteInt32(int32(len(slots)))
+	for i, sl := range slots {
+		w.WriteInt32(int32(i + 1)) // ReplicationID
+		item := NewRepWriter()
+		item.WriteGameplayTag(1, sl.SlotTag) // TypeTag
+		// Handle 5: ItemInventoryEntries (REPCMD_DynamicArray of FInventoryEntry::NetSerialize)
+		if len(sl.Items) > 0 {
+			item.w.WriteIntPacked(5)
+			item.w.WriteUint16(uint16(len(sl.Items)))
+			for j, ent := range sl.Items {
+				item.w.WriteIntPacked(uint32(j + 1))
+				WriteInventoryEntry(item.w, ent)
+			}
+			item.w.WriteIntPacked(0)
+		}
+		itemBytes, itemBits := item.Finish()
+		writePayloadBits(w, itemBytes, itemBits)
+	}
+	return w.Bytes(), w.NumBits()
+}
+
+// BuildDynamicSubobjectWithCustomDeltaBunch creates a dynamic subobject
+// (Outer = Channel Actor, e.g. UInventoryManagerComponent) with its initial
+// RepLayout block followed immediately by a CustomDelta property block on the
+// same dynamic subobject.
+func BuildDynamicSubobjectWithCustomDeltaBunch(chIndex, chSeq uint32, exports []NetGUIDExport, dynGUID, classGUID uint64, repData []byte, repBits int, fieldNetIndex, maxFieldNetIndex uint32, deltaPayload []byte, deltaBits int) *Bunch {
+	blk := NewBitWriter(64 + deltaBits)
+	blk.WriteInt(fieldNetIndex, maxFieldNetIndex)
+	blk.WriteIntPacked(uint32(deltaBits))
+	writePayloadBits(blk, deltaPayload, deltaBits)
+
+	w := NewBitWriter(512 + repBits + blk.NumBits())
+	hasExports := len(exports) > 0
+	if hasExports {
+		WriteNetGUIDExports(w, exports)
+	}
+	WriteDynamicSubobjectContentBlock(w, true, dynGUID, classGUID, true, 0, repData, repBits)
+	WriteDynamicSubobjectContentBlock(w, false, dynGUID, classGUID, true, 0, blk.Bytes(), blk.NumBits())
+	return &Bunch{
+		Reliable:             true,
+		ChIndex:              chIndex,
+		HasPackageMapExports: hasExports,
+		ChSequence:           chSeq,
+		ChName:               "Actor",
+		Data:                 w.Bytes(),
+		DataBits:             w.NumBits(),
 	}
 }
 

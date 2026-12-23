@@ -480,14 +480,24 @@ func TestCleanRoomMultiplayerReplication(t *testing.T) {
 		return c, sSeq, cSeq
 	}
 
-	// Alice joins -> receives her 7 initial actor bunches
-	// (ch 4..7 open + possess + ClientRestart on ch 6 + AbilitySystem init on ch 7).
+	// Alice joins -> receives her initial actor bunches (ch 4..7 open + possess +
+	// ClientRestart on ch 6 + AbilitySystem init + ActivatableAbilities + InventoryManagerComponent).
 	cAlice, _, _ := joinPeer("prof-alice", "char-alice")
 	gotClientRestart := false
-	for i := 0; i < 7; i++ {
-		_, bunches, err := ue5.ParseGamePacket(readUDP(t, cAlice))
+	aliceOwnCh := map[uint32]bool{}
+	for i := 0; i < 32; i++ {
+		_ = cAlice.SetReadDeadline(time.Now().Add(250 * time.Millisecond))
+		buf := make([]byte, 2048)
+		n, err := cAlice.Read(buf)
+		if err != nil {
+			break
+		}
+		_, bunches, err := ue5.ParseGamePacket(buf[:n])
 		if err != nil || len(bunches) != 1 {
 			t.Fatalf("alice initial actor %d: bunches=%d err=%v", i, len(bunches), err)
+		}
+		if bunches[0].Open {
+			aliceOwnCh[bunches[0].ChIndex] = true
 		}
 		if bunches[0].ChIndex == 6 && !bunches[0].Open {
 			if blks, berr := ue5.ParseActorContentBlocks(bunches[0].Data, bunches[0].DataBits, bunches[0].HasPackageMapExports); berr == nil {
@@ -501,14 +511,14 @@ func TestCleanRoomMultiplayerReplication(t *testing.T) {
 			}
 		}
 	}
-	if !gotClientRestart {
-		t.Fatalf("alice did not receive ClientRestart RPC on ch=6")
+	if !gotClientRestart || !aliceOwnCh[4] || !aliceOwnCh[5] || !aliceOwnCh[6] || !aliceOwnCh[7] {
+		t.Fatalf("alice initial spawn incomplete: gotClientRestart=%v openCh=%v", gotClientRestart, aliceOwnCh)
 	}
 
-	// Bob joins -> Bob receives his 7 own bunches + 2 simulated-proxy bunches for Alice (ch 8,9).
+	// Bob joins -> Bob receives his own bunches + 2 simulated-proxy bunches for Alice (ch 8,9).
 	cBob, _, _ := joinPeer("prof-bob", "char-bob")
 	bobOpenCh := map[uint32]bool{}
-	for i := 0; i < 9; i++ {
+	for i := 0; i < 32 && len(bobOpenCh) < 6; i++ {
 		_, bunches, err := ue5.ParseGamePacket(readUDP(t, cBob))
 		if err != nil || len(bunches) != 1 {
 			t.Fatalf("bob actor %d: bunches=%d err=%v", i, len(bunches), err)
@@ -525,12 +535,12 @@ func TestCleanRoomMultiplayerReplication(t *testing.T) {
 
 	// Alice simultaneously receives 2 simulated-proxy bunches for Bob (ch 8, 9).
 	aliceRemoteCh := map[uint32]bool{}
-	for i := 0; i < 2; i++ {
+	for i := 0; i < 16 && len(aliceRemoteCh) < 2; i++ {
 		_, bunches, err := ue5.ParseGamePacket(readUDP(t, cAlice))
 		if err != nil || len(bunches) != 1 {
 			t.Fatalf("alice remote actor %d: bunches=%d err=%v", i, len(bunches), err)
 		}
-		if bunches[0].Open {
+		if bunches[0].Open && bunches[0].ChIndex >= 8 {
 			aliceRemoteCh[bunches[0].ChIndex] = true
 		}
 	}

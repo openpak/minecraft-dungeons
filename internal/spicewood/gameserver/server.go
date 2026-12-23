@@ -439,6 +439,7 @@ type cleanPeer struct {
 	controllerGUID      uint64
 	heroGUID            uint64
 	heroASCGUID         uint64
+	heroInvGUID         uint64
 	heroMoveAttrGUID    uint64
 	initialSpawnPos     ue5.Vec3
 	spawnPos            ue5.Vec3

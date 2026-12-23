@@ -21,6 +21,19 @@ const (
 	guidPkgHeroBP               uint64 = 19
 	guidCDOHeroBP               uint64 = 21
 	guidClassATRMovement        uint64 = 23
+	guidPkgInventorySystem      uint64 = 25
+	guidClassInventoryManager   uint64 = 27
+	guidPkgDungeons             uint64 = 29
+	guidCDOGAMeleeAttack        uint64 = 31
+	guidCDOGARangedAim          uint64 = 33
+	guidCDOGARangedAttack       uint64 = 35
+	guidCDOGARoll               uint64 = 37
+	guidCDOGAJump               uint64 = 39
+	guidCDOGAInputBufferAction  uint64 = 41
+	guidCDOGAHealthPotion       uint64 = 43
+	guidCDOGAInteract           uint64 = 45
+	guidCDOGAHeavyJumpAttack    uint64 = 47
+	guidCDOGAArtifact           uint64 = 49
 
 	// Dynamic even NetGUID for the shared session GameState.
 	guidGameState uint64 = 2
@@ -84,6 +97,72 @@ var staticNetGUIDDefs = map[uint64]ue5.NetGUIDExport{
 	guidPkgHeroBP:               {GUID: guidPkgHeroBP, OuterGUID: 0, Path: "/Game/Actors/Characters/Player/Alex/BP_AlexCharacter"},
 	guidCDOHeroBP:               {GUID: guidCDOHeroBP, OuterGUID: guidPkgHeroBP, Path: "Default__BP_AlexCharacter_C"},
 	guidClassATRMovement:        {GUID: guidClassATRMovement, OuterGUID: guidPkgSpicewoodGAS, Path: "ATR_Movement"},
+	guidPkgInventorySystem:      {GUID: guidPkgInventorySystem, OuterGUID: 0, Path: "/Script/InventorySystem"},
+	guidClassInventoryManager:   {GUID: guidClassInventoryManager, OuterGUID: guidPkgInventorySystem, Path: "InventoryManagerComponent"},
+	guidPkgDungeons:             {GUID: guidPkgDungeons, OuterGUID: 0, Path: "/Script/Dungeons"},
+	guidCDOGAMeleeAttack:        {GUID: guidCDOGAMeleeAttack, OuterGUID: guidPkgSpicewoodGAS, Path: "Default__GA_PlayerMeleeAttack"},
+	guidCDOGARangedAim:          {GUID: guidCDOGARangedAim, OuterGUID: guidPkgSpicewoodGAS, Path: "Default__GA_PlayerRangedAim"},
+	guidCDOGARangedAttack:       {GUID: guidCDOGARangedAttack, OuterGUID: guidPkgSpicewoodGAS, Path: "Default__GA_PlayerRangedAttack"},
+	guidCDOGARoll:               {GUID: guidCDOGARoll, OuterGUID: guidPkgSpicewoodGAS, Path: "Default__GA_Roll"},
+	guidCDOGAJump:               {GUID: guidCDOGAJump, OuterGUID: guidPkgSpicewoodGAS, Path: "Default__GA_Jump"},
+	guidCDOGAInputBufferAction:  {GUID: guidCDOGAInputBufferAction, OuterGUID: guidPkgSpicewoodGAS, Path: "Default__GA_InputBufferAction"},
+	guidCDOGAHealthPotion:       {GUID: guidCDOGAHealthPotion, OuterGUID: guidPkgSpicewoodGAS, Path: "Default__GA_HealthPotion"},
+	guidCDOGAInteract:           {GUID: guidCDOGAInteract, OuterGUID: guidPkgSpicewoodGAS, Path: "Default__GA_Interact"},
+	guidCDOGAHeavyJumpAttack:    {GUID: guidCDOGAHeavyJumpAttack, OuterGUID: guidPkgSpicewoodGAS, Path: "Default__GA_HeavyJumpAttack"},
+	guidCDOGAArtifact:           {GUID: guidCDOGAArtifact, OuterGUID: guidPkgDungeons, Path: "Default__GA_Artifact"},
+}
+
+// defaultHeroAbilities returns the core player GameplayAbilities from
+// DT_PlayerDefinition.json (SW.Player) so melee, ranged, roll, jump, potion,
+// interact, and artifact slots can activate on the owning client.
+func defaultHeroAbilities(heroGUID uint64) []ue5.GameplayAbilitySpec {
+	return []ue5.GameplayAbilitySpec{
+		{Handle: 1, AbilityCDOGUID: guidCDOGAMeleeAttack, Level: 1, InputID: -1, SourceObjectGUID: heroGUID},
+		{Handle: 2, AbilityCDOGUID: guidCDOGARangedAim, Level: 1, InputID: -1, SourceObjectGUID: heroGUID},
+		{Handle: 3, AbilityCDOGUID: guidCDOGARangedAttack, Level: 1, InputID: -1, SourceObjectGUID: heroGUID},
+		{Handle: 4, AbilityCDOGUID: guidCDOGARoll, Level: 1, InputID: -1, SourceObjectGUID: heroGUID, DynamicAbilityTags: []string{"SW.Input.DodgeForward", "SW.AbilityCallsign.ForwardRoll"}},
+		{Handle: 5, AbilityCDOGUID: guidCDOGARoll, Level: 1, InputID: -1, SourceObjectGUID: heroGUID, DynamicAbilityTags: []string{"SW.Input.DodgeDirectional", "SW.AbilityCallsign.DirectionalRoll"}},
+		{Handle: 6, AbilityCDOGUID: guidCDOGAJump, Level: 1, InputID: -1, SourceObjectGUID: heroGUID},
+		{Handle: 7, AbilityCDOGUID: guidCDOGAInputBufferAction, Level: 1, InputID: -1, SourceObjectGUID: heroGUID, DynamicAbilityTags: []string{"SW.Input.Jump", "SW.AbilityCallsign.InputBuffer.Jump"}},
+		{Handle: 8, AbilityCDOGUID: guidCDOGAHealthPotion, Level: 1, InputID: -1, SourceObjectGUID: heroGUID, DynamicAbilityTags: []string{"SW.Input.PotionSlot", "SW.AbilityCallsign.HealthPotion"}},
+		{Handle: 9, AbilityCDOGUID: guidCDOGAInteract, Level: 1, InputID: -1, SourceObjectGUID: heroGUID},
+		{Handle: 10, AbilityCDOGUID: guidCDOGAHeavyJumpAttack, Level: 1, InputID: -1, SourceObjectGUID: heroGUID, DynamicAbilityTags: []string{"SW.Input.Aerial.Heavy"}},
+		{Handle: 11, AbilityCDOGUID: guidCDOGAArtifact, Level: 1, InputID: -1, SourceObjectGUID: heroGUID, DynamicAbilityTags: []string{"SW.Input.Artifact1", "SW.AbilityCallsign.Artifact1"}},
+		{Handle: 12, AbilityCDOGUID: guidCDOGAArtifact, Level: 1, InputID: -1, SourceObjectGUID: heroGUID, DynamicAbilityTags: []string{"SW.Input.Artifact2", "SW.AbilityCallsign.Artifact2"}},
+		{Handle: 13, AbilityCDOGUID: guidCDOGAArtifact, Level: 1, InputID: -1, SourceObjectGUID: heroGUID, DynamicAbilityTags: []string{"SW.Input.Artifact3", "SW.AbilityCallsign.Artifact3"}},
+	}
+}
+
+// defaultHeroEquipment returns starter equipped gear for
+// UInventoryManagerComponent::ReplicatedItems using verified DT_ItemDefinition*
+// TypeTags, SW.Rarity.Common, and DT_InventoryDefinition equipment slots.
+func defaultHeroEquipment(playerID int32, slotIdx int) []ue5.InventorySlotEntry {
+	baseUID := uint64(1000 + slotIdx*100)
+	mkSlot := func(slotTag, itemTag string, uidOff uint64) ue5.InventorySlotEntry {
+		return ue5.InventorySlotEntry{
+			SlotTag: slotTag,
+			Items: []ue5.InventoryEntry{{
+				ItemData: ue5.ItemData{
+					TypeTag:        itemTag,
+					SessionUID:     baseUID + uidOff,
+					OwningPlayerID: playerID,
+					RarityTag:      "SW.Rarity.Common",
+					ItemPower:      1,
+					Level:          1,
+				},
+				StackCount:   1,
+				EquippedSlot: slotTag,
+			}},
+		}
+	}
+	return []ue5.InventorySlotEntry{
+		mkSlot("SW.ItemSlot.Equipment.MeleeWeapon", "SW.Item.Sword", 1),
+		mkSlot("SW.ItemSlot.Equipment.RangedWeapon", "SW.Item.Bow", 2),
+		mkSlot("SW.ItemSlot.Equipment.Armor.Chest", "SW.Item.ScampChest", 3),
+		mkSlot("SW.ItemSlot.Equipment.Artifact.Slot0", "SW.Item.Artifact.RallyingHorn", 4),
+		mkSlot("SW.ItemSlot.Equipment.Artifact.Slot1", "SW.Item.Artifact.TotemOfRegeneration", 5),
+		mkSlot("SW.ItemSlot.Equipment.Artifact.Slot2", "SW.Item.Artifact.SoulHarvester", 6),
+	}
 }
 
 // collectExportsLocked returns any static NetGUID exports from want (preserving
@@ -196,10 +275,11 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	s.nextSlot++
 	peer.slotIdx = slot
 	peer.playerID = int32(slot + 1)
-	peer.playerStateGUID = uint64(4 + slot*8)
-	peer.controllerGUID = uint64(6 + slot*8)
-	peer.heroGUID = uint64(8 + slot*8)
-	peer.heroMoveAttrGUID = uint64(10 + slot*8)
+	peer.playerStateGUID = uint64(4 + slot*16)
+	peer.controllerGUID = uint64(6 + slot*16)
+	peer.heroGUID = uint64(8 + slot*16)
+	peer.heroInvGUID = uint64(10 + slot*16)
+	peer.heroMoveAttrGUID = uint64(12 + slot*16)
 	// Odd static NetGUID for BP_PlayerCharacter_C's stably-named default subobject
 	// "AbilitySystem" (USWAbilitySystemComponent, created in ADungeonsBaseCharacter 0x542a3a0).
 	peer.heroASCGUID = uint64(101 + slot*2)
@@ -253,11 +333,24 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	pcRestartSeq := peer.nextChSeqLocked(pcCh)
 	// 7. Export stably-named subobject "AbilitySystem" on Hero and initialize Owner/Avatar.
 	heroASCSeq := peer.nextChSeqLocked(heroCh)
+	// 8. Replicate ActivatableAbilities (CustomDelta FieldNetIndex=7) on AbilitySystem.
+	heroAbilitiesSeq := peer.nextChSeqLocked(heroCh)
+	heroAbilityExports := peer.collectExportsLocked(
+		guidPkgDungeons,
+		guidCDOGAMeleeAttack, guidCDOGARangedAim, guidCDOGARangedAttack,
+		guidCDOGARoll, guidCDOGAJump, guidCDOGAInputBufferAction,
+		guidCDOGAHealthPotion, guidCDOGAInteract, guidCDOGAHeavyJumpAttack,
+		guidCDOGAArtifact,
+	)
+	// 9. Spawn dynamic subobject InventoryManagerComponent + starter equipped gear.
+	heroInvSeq := peer.nextChSeqLocked(heroCh)
+	heroInvExports := peer.collectExportsLocked(guidPkgInventorySystem, guidClassInventoryManager)
 
 	psGUID := peer.playerStateGUID
 	pcGUID := peer.controllerGUID
 	heroGUID := peer.heroGUID
 	heroASCGUID := peer.heroASCGUID
+	heroInvGUID := peer.heroInvGUID
 	playerID := peer.playerID
 	uid := peer.primaryUserID
 	name := peer.displayName
@@ -322,6 +415,7 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	heroRep.WriteObjectGUID(ue5.RepPawnPlayerState, psGUID)
 	heroRep.WriteObjectGUID(ue5.RepPawnController, pcGUID)
 	heroRep.WriteUint8(ue5.RepCharacterReplicatedMovementMode, ue5.MoveModeWalking)
+	heroRep.WriteEnumBits(ue5.RepPlayerLoadedType, ue5.PlayerLoadedHot, 2)
 	heroData, heroBits := heroRep.Finish()
 	heroTail, heroTailBits := ue5.BuildDungeonsCharacterChannelOpenTail(tagPlayerDefinition)
 	s.sendBunch(peer, ue5.BuildActorOpenBunch(heroCh, heroSeq, heroExports, ue5.NewActorParams{
@@ -358,8 +452,23 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	ascInit.WriteObjectGUID(ue5.RepASCOwnerActor, heroGUID)
 	ascInit.WriteObjectGUID(ue5.RepASCAvatarActor, heroGUID)
 	ascInit.WriteMinimalReplicationTagCountMap(ue5.RepASCReplicatedLooseTags, []string{tagLifeAlive})
+	ascInit.WriteBool(ue5.RepASCHasSpawned, true)
 	ascData, ascBits := ascInit.Finish()
 	s.sendBunch(peer, ue5.BuildSubobjectUpdateBunch(heroCh, heroASCSeq, ascExports, heroASCGUID, ascData, ascBits))
+
+	// Build & send 8: Replicate core GameplayAbilities via ActivatableAbilities
+	// CustomDelta (FieldNetIndex=7 on USWAbilitySystemComponent).
+	abDelta, abDeltaBits := ue5.BuildActivatableAbilitiesDeltaPayload(1, defaultHeroAbilities(heroGUID))
+	s.sendBunch(peer, ue5.BuildSubobjectFieldBunch(heroCh, heroAbilitiesSeq, heroAbilityExports, heroASCGUID, ue5.FieldASCActivatableAbilities, ue5.ASCMaxNetFieldIndex, abDelta, abDeltaBits))
+
+	// Build & send 9: Spawn ServerComponent UInventoryManagerComponent and
+	// replicate starter equipped gear (Sword, Bow, Scamp Chest, 3 Artifacts).
+	invRep := ue5.NewRepWriter()
+	invRep.WriteBool(ue5.RepComponentIsActive, true)
+	invRep.WriteBool(ue5.RepComponentReplicates, true)
+	invRepData, invRepBits := invRep.Finish()
+	invDelta, invDeltaBits := ue5.BuildInventoryReplicatedItemsDeltaPayload(1, defaultHeroEquipment(playerID, slot))
+	s.sendBunch(peer, ue5.BuildDynamicSubobjectWithCustomDeltaBunch(heroCh, heroInvSeq, heroInvExports, heroInvGUID, guidClassInventoryManager, invRepData, invRepBits, ue5.FieldInventoryReplicatedItems, ue5.InventoryMaxNetFieldIndex, invDelta, invDeltaBits))
 
 	// Fallback timer: normally ServerAcknowledgePossession triggers dismissal
 	// immediately once the client finishes streaming Overworld sublevels (up to
@@ -852,6 +961,52 @@ func (s *session) handleServerMovePacked(peer *cleanPeer, rpc ue5.ActorRPC) {
 }
 
 func (s *session) handleHeroSubobjectRPC(peer *cleanPeer, blk ue5.ActorContentBlock) {
+	s.mu.Lock()
+	ascGUID := peer.heroASCGUID
+	heroCh := peer.actorChByGUID[peer.heroGUID]
+	s.mu.Unlock()
+
+	if blk.SubobjectGUID == ascGUID || blk.SubobjectPath == "AbilitySystem" {
+		rpc, err := ue5.ParseActorRPC(blk, ue5.ASCMaxNetFieldIndex)
+		if err != nil {
+			if s.allowHeroDiagLog(peer) {
+				s.broker.log.Info("ue5 asc rpc parse error",
+					"party", s.partyID, "subGUID", blk.SubobjectGUID,
+					"payloadBits", blk.PayloadBits, "hex", hexPreview(blk.Payload), "err", err)
+			}
+			return
+		}
+		switch rpc.FieldNetIndex {
+		case ue5.RPCASCServerTryActivateAbility, ue5.RPCASCServerTryActivateAbilityWithData:
+			handle, inputPressed, pk, parseErr := ue5.ParseServerTryActivateAbility(rpc.ParamPayload, rpc.ParamBits)
+			if parseErr != nil {
+				s.broker.log.Info("ue5 asc ServerTryActivateAbility parse error",
+					"party", s.partyID, "fieldIdx", rpc.FieldNetIndex, "err", parseErr)
+				return
+			}
+			s.broker.log.Info("spicewood asc ServerTryActivateAbility",
+				"party", s.partyID, "fieldIdx", rpc.FieldNetIndex,
+				"handle", handle, "inputPressed", inputPressed, "predKey", pk.Current)
+			if heroCh != 0 && ascGUID != 0 && handle > 0 {
+				s.mu.Lock()
+				seq := peer.nextChSeqLocked(heroCh)
+				s.mu.Unlock()
+				s.sendBunch(peer, ue5.BuildASCClientActivateAbilitySucceedBunch(heroCh, seq, ascGUID, handle, pk))
+			}
+		case ue5.RPCASCServerEndAbility, ue5.RPCASCServerCancelAbility, ue5.RPCASCServerAbilityRPCBatch,
+			ue5.RPCASCServerSetInputPressed, ue5.RPCASCServerSetInputReleased:
+			s.broker.log.Debug("spicewood asc rpc c2s",
+				"party", s.partyID, "fieldIdx", rpc.FieldNetIndex, "paramBits", rpc.ParamBits)
+		default:
+			if s.allowHeroDiagLog(peer) {
+				s.broker.log.Info("ue5 asc rpc c2s",
+					"party", s.partyID, "fieldIdx", rpc.FieldNetIndex,
+					"paramBits", rpc.ParamBits, "hex", hexPreview(rpc.ParamPayload))
+			}
+		}
+		return
+	}
+
 	switch blk.SubobjectPath {
 	case "TransitionScreen":
 		s.broker.log.Info("spicewood player completed initial transitions",
