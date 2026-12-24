@@ -118,13 +118,26 @@ func grantRolledLootLocked(peer *cleanPeer, guaranteedRare bool) string {
 	return pick.TypeTag
 }
 
+type lootChestKind uint8
+
+const (
+	lootKindWoodenChest lootChestKind = iota
+	lootKindFancyChest
+	lootKindEndChest
+	lootKindEmeraldPot
+	lootKindSpringStonePot
+)
+
 type lootChestEntity struct {
 	ID        uint64
 	ActorGUID uint64 // even dynamic NetGUID >= 8000
+	ASCGUID   uint64 // odd static NetGUID >= 8001 for ALootActor.ASC
+	Kind      lootChestKind
 	TypeTag   string
 	PkgGUID   uint64
 	CDOGUID   uint64
 	Fancy     bool
+	IsPot     bool
 	AreaTag   string
 	Pos       ue5.Vec3
 	Opened    bool
@@ -132,41 +145,64 @@ type lootChestEntity struct {
 }
 
 func (s *session) addChestLocked(fancy bool, areaTag string, pos ue5.Vec3) *lootChestEntity {
+	kind := lootKindWoodenChest
+	if fancy {
+		kind = lootKindFancyChest
+	}
+	return s.addLootPropLocked(kind, areaTag, pos)
+}
+
+func (s *session) addLootPropLocked(kind lootChestKind, areaTag string, pos ue5.Vec3) *lootChestEntity {
 	s.nextChestID++
 	idx := s.nextChestID
 	c := &lootChestEntity{
 		ID:        idx,
-		ActorGUID: uint64(8000 + idx*2),
-		TypeTag:   "SW.LootActor.WoodenChest",
-		PkgGUID:   guidPkgWoodenChest,
-		CDOGUID:   guidCDOWoodenChest,
-		Fancy:     fancy,
+		ActorGUID: uint64(8000 + idx*4),
+		ASCGUID:   uint64(8001 + idx*4),
+		Kind:      kind,
 		AreaTag:   areaTag,
 		Pos:       pos,
 	}
-	if fancy {
+	switch kind {
+	case lootKindWoodenChest:
+		c.TypeTag = "SW.LootActor.WoodenChest"
+		c.PkgGUID, c.CDOGUID = guidPkgWoodenChest, guidCDOWoodenChest
+	case lootKindFancyChest:
 		c.TypeTag = "SW.LootActor.FancyChest"
-		c.PkgGUID = guidPkgFancyChest
-		c.CDOGUID = guidCDOFancyChest
+		c.PkgGUID, c.CDOGUID = guidPkgFancyChest, guidCDOFancyChest
+		c.Fancy = true
+	case lootKindEndChest:
+		c.TypeTag = "SW.LootActor.FancyChest.Procedural"
+		c.PkgGUID, c.CDOGUID = guidPkgEndChest, guidCDOEndChest
+		c.Fancy = true
+	case lootKindEmeraldPot:
+		c.TypeTag = "SW.LootActor.Pot.Small.Emerald"
+		c.PkgGUID, c.CDOGUID = guidPkgEmeraldPot, guidCDOEmeraldPot
+		c.IsPot = true
+	case lootKindSpringStonePot:
+		c.TypeTag = "SW.LootActor.Pot.Small.SpringStone"
+		c.PkgGUID, c.CDOGUID = guidPkgSpringStonePot, guidCDOSpringStonePot
+		c.IsPot = true
 	}
 	s.chests = append(s.chests, c)
 	return c
 }
 
-// initWorldChestsLocked places interactive Wooden and Fancy loot chests right
-// inside the open Overworld Camp clearing next to the campfire.
+// initWorldChestsLocked places interactive Wooden/Fancy chests and smashable
+// Emerald & SpringStone Pots inside the Overworld Camp clearing.
 func (s *session) initWorldChestsLocked() {
 	if len(s.chests) > 0 {
 		return
 	}
 	cx, cy, cz := defaultOverworldSpawn.X, defaultOverworldSpawn.Y, 6312.0
-	s.addChestLocked(false, "SW.Area.Camp", ue5.Vec3{X: cx - 220, Y: cy - 120, Z: cz})
-	s.addChestLocked(true, "SW.Area.Camp", ue5.Vec3{X: cx - 360, Y: cy + 160, Z: cz})
+	s.addLootPropLocked(lootKindWoodenChest, "SW.Area.Camp", ue5.Vec3{X: cx - 220, Y: cy - 120, Z: cz})
+	s.addLootPropLocked(lootKindFancyChest, "SW.Area.Camp", ue5.Vec3{X: cx - 360, Y: cy + 160, Z: cz})
+	s.addLootPropLocked(lootKindEmeraldPot, "SW.Area.Camp", ue5.Vec3{X: cx - 250, Y: cy + 250, Z: cz})
+	s.addLootPropLocked(lootKindSpringStonePot, "SW.Area.Camp", ue5.Vec3{X: cx - 180, Y: cy - 260, Z: cz})
 }
 
-// replicateChestToPeer spawns chest as an ALootActor on peer. ALootActor
-// inherits AActor directly (fields start at 0x2e8 in main.elf, 0x94cc0e0) and
-// does NOT override OnActorChannelOpen, so no ChannelOpenTail is written.
+// replicateChestToPeer spawns chest/pot as an ALootActor on peer and binds its
+// ASC subobject (0x94cbf38) so interaction and OnRep_ActivatedLoot work natively.
 func (s *session) replicateChestToPeer(peer *cleanPeer, chest *lootChestEntity) {
 	s.mu.Lock()
 	if !peer.worldSpawned {
@@ -185,9 +221,11 @@ func (s *session) replicateChestToPeer(peer *cleanPeer, chest *lootChestEntity) 
 	exports := peer.collectExportsLocked(chest.PkgGUID, chest.CDOGUID)
 	ch := peer.allocActorChannelLocked(chest.ActorGUID)
 	seq := peer.nextChSeqLocked(ch)
+	ascSeq := peer.nextChSeqLocked(ch)
 	pos := chest.Pos
 	opened := chest.Opened
 	actorGUID := chest.ActorGUID
+	ascGUID := chest.ASCGUID
 	cdoGUID := chest.CDOGUID
 	s.mu.Unlock()
 
@@ -208,6 +246,19 @@ func (s *session) replicateChestToPeer(peer *cleanPeer, chest *lootChestEntity) 
 		HasLocation:   true,
 		Location:      pos,
 	}, repData, repBits))
+
+	// Bind ALootActor's ASC subobject so GameplayCues and interaction checks resolve cleanly.
+	ascExports := []ue5.NetGUIDExport{{
+		GUID:      ascGUID,
+		OuterGUID: actorGUID,
+		Path:      "ASC",
+	}}
+	ascRep := ue5.NewRepWriter()
+	ascRep.WriteObjectGUID(ue5.RepASCOwnerActor, actorGUID)
+	ascRep.WriteObjectGUID(ue5.RepASCAvatarActor, actorGUID)
+	ascRep.WriteBool(ue5.RepASCHasSpawned, true)
+	ascData, ascBits := ascRep.Finish()
+	s.sendBunch(peer, ue5.BuildSubobjectUpdateBunch(ch, ascSeq, ascExports, ascGUID, ascData, ascBits))
 }
 
 func (s *session) broadcastChestState(chest *lootChestEntity) {
@@ -241,15 +292,90 @@ func (s *session) broadcastChestState(chest *lootChestEntity) {
 	}
 }
 
-// handleInteractAbility resolves GA_Interact (handle=9): opens the nearest
-// unopened ALootActor chest within 380 cm, grants scaled gear + currencies + XP,
-// replicates bLootUnlocked=true (OnRep_ActivatedLoot), and persists state.
-func (s *session) handleInteractAbility(peer *cleanPeer) {
-	const interactRadius = 380.0
-	var openedChest *lootChestEntity
+// openLootProp awards loot/currency, broadcasts OnRep_ActivatedLoot, fires the
+// matching retail GameplayCue, and bursts physical 3D ground drops around the
+// chest or broken pot.
+func (s *session) openLootProp(peer *cleanPeer, openedChest *lootChestEntity) {
 	var droppedItem string
 	var leveledUp bool
 	var emeralds, springs float32
+
+	s.mu.Lock()
+	if openedChest.Opened {
+		s.mu.Unlock()
+		return
+	}
+	openedChest.Opened = true
+	openedChest.RespawnAt = time.Now().Add(chestRespawnDelay)
+	isPot := openedChest.IsPot
+	kind := openedChest.Kind
+	pos := openedChest.Pos
+	area := openedChest.AreaTag
+	switch kind {
+	case lootKindEmeraldPot:
+		emeralds = 18
+		peer.heroEmeralds = float32(math.Min(999999, float64(peer.heroEmeralds+emeralds)))
+	case lootKindSpringStonePot:
+		springs = 2
+		peer.heroSpringStones = float32(math.Min(999, float64(peer.heroSpringStones+springs)))
+	default:
+		emeralds = 30
+		springs = 2
+		xp := float32(35)
+		if openedChest.Fancy {
+			emeralds = 60
+			springs = 5
+			xp = 65
+		}
+		peer.heroEmeralds = float32(math.Min(999999, float64(peer.heroEmeralds+emeralds)))
+		peer.heroSpringStones = float32(math.Min(999, float64(peer.heroSpringStones+springs)))
+		leveledUp = grantHeroXPLocked(peer, xp)
+		droppedItem = grantRolledLootLocked(peer, openedChest.Fancy)
+	}
+	s.mu.Unlock()
+
+	s.broker.log.Info("spicewood loot chest opened",
+		"party", s.partyID, "chest", openedChest.TypeTag, "isPot", isPot, "item", droppedItem,
+		"emeralds", emeralds, "springStones", springs, "leveledUp", leveledUp)
+
+	s.broadcastChestState(openedChest)
+
+	// Fire retail GameplayCue & spawn bonus physical 3D currency drops on the ground!
+	switch kind {
+	case lootKindEmeraldPot:
+		s.sendHeroGameplayCue(peer, cuePotBreakEmerald, pos, emeralds)
+		s.spawnGroundDrop(dropKindEmerald, area, pos, 8)
+	case lootKindSpringStonePot:
+		s.sendHeroGameplayCue(peer, cuePotBreakSpringstone, pos, springs)
+		s.spawnGroundDrop(dropKindSpringStone, area, pos, 1)
+	default:
+		s.sendHeroGameplayCue(peer, cueEmeraldPickup, pos, emeralds)
+		s.spawnGroundDrop(dropKindEmerald, area, pos, 10)
+		if openedChest.Fancy {
+			s.spawnGroundDrop(dropKindSpringStone, area, pos, 1)
+		}
+	}
+
+	if droppedItem != "" {
+		s.sendInventorySync(peer)
+	}
+	s.syncHeroCurrency(peer)
+	if !isPot {
+		s.syncHeroXP(peer)
+		if leveledUp {
+			s.syncHeroHealth(peer)
+		}
+		s.onQuestChestOpened(peer, openedChest)
+	}
+	s.saveHeroStateAsync(peer)
+}
+
+// handleInteractAbility resolves GA_Interact (handle=9): opens the nearest
+// unopened ALootActor chest within 380 cm, or interacts with a nearby Merchant
+// or Quest Giver NPC if standing next to one.
+func (s *session) handleInteractAbility(peer *cleanPeer) {
+	const interactRadius = 380.0
+	var openedChest *lootChestEntity
 
 	s.mu.Lock()
 	if peer.heroDowned {
@@ -271,37 +397,11 @@ func (s *session) handleInteractAbility(peer *cleanPeer) {
 			openedChest = c
 		}
 	}
-	if openedChest != nil {
-		openedChest.Opened = true
-		openedChest.RespawnAt = time.Now().Add(chestRespawnDelay)
-		emeralds = 30
-		springs = 2
-		xp := float32(35)
-		if openedChest.Fancy {
-			emeralds = 60
-			springs = 5
-			xp = 65
-		}
-		peer.heroEmeralds = float32(math.Min(999999, float64(peer.heroEmeralds+emeralds)))
-		peer.heroSpringStones = float32(math.Min(999, float64(peer.heroSpringStones+springs)))
-		leveledUp = grantHeroXPLocked(peer, xp)
-		droppedItem = grantRolledLootLocked(peer, openedChest.Fancy)
-	}
 	s.mu.Unlock()
 
-	if openedChest == nil {
+	if openedChest != nil {
+		s.openLootProp(peer, openedChest)
 		return
 	}
-	s.broker.log.Info("spicewood loot chest opened",
-		"party", s.partyID, "chest", openedChest.TypeTag, "item", droppedItem,
-		"emeralds", emeralds, "springStones", springs, "leveledUp", leveledUp)
-	s.broadcastChestState(openedChest)
-	s.sendInventorySync(peer)
-	s.syncHeroCurrency(peer)
-	s.syncHeroXP(peer)
-	if leveledUp {
-		s.syncHeroHealth(peer)
-	}
-	s.onQuestChestOpened(peer, openedChest)
-	s.saveHeroStateAsync(peer)
+	s.handleNPCInteract(peer)
 }

@@ -1,0 +1,119 @@
+package ue5
+
+import (
+	"math"
+	"testing"
+)
+
+func TestGameplayCueParametersAndRPC(t *testing.T) {
+	params := GameplayCueParams{
+		RawMagnitude:   42.5,
+		HasLocation:    true,
+		Location:       Vec3{X: -267120, Y: -12790, Z: 6312},
+		InstigatorGUID: 8,
+	}
+	b := BuildASCExecuteReliableGameplayCueBunch(7, 15, 1001, "GameplayCue.SW.Death.Generic", params)
+	if !b.Reliable || b.ChIndex != 7 || b.ChSequence != 15 {
+		t.Fatalf("unexpected bunch header: %+v", b)
+	}
+	// Verify server->client subobject content block header (WriteSubobjectContentBlock):
+	// hasRep=0, isActor=0, guid=1001, bStablyNamed=1, payloadBits.
+	r0 := NewBitReader(b.Data, b.DataBits)
+	hasRep, _ := r0.ReadBit()
+	isActor, _ := r0.ReadBit()
+	subGUID, _ := r0.ReadIntPacked64()
+	stablyNamed, _ := r0.ReadBit()
+	pBits, _ := r0.ReadIntPacked()
+	if hasRep != 0 || isActor != 0 || subGUID != 1001 || stablyNamed != 1 || pBits == 0 {
+		t.Fatalf("unexpected subobject block header: hasRep=%d isActor=%d guid=%d stable=%d bits=%d",
+			hasRep, isActor, subGUID, stablyNamed, pBits)
+	}
+	fieldIdx, err := r0.ReadInt(ASCMaxNetFieldIndex)
+	if err != nil || fieldIdx != RPCASCMulticastExecuteReliableGameplayCue {
+		t.Fatalf("FieldNetIndex=%d err=%v want %d", fieldIdx, err, RPCASCMulticastExecuteReliableGameplayCue)
+	}
+	paramBits, err := r0.ReadIntPacked()
+	if err != nil || int(paramBits) > r0.BitsLeft() {
+		t.Fatalf("paramBits=%d bitsLeft=%d err=%v", paramBits, r0.BitsLeft(), err)
+	}
+
+	// Verify exact bit-level decoding of GameplayCueTag + GameplayCueParameters.
+	r := r0
+	hasTag, _ := r.ReadBit()
+	if hasTag != 1 {
+		t.Fatalf("expected hasTag=1")
+	}
+	tag, _, err := ReadGameplayTag(r, 0)
+	if err != nil || tag != "GameplayCue.SW.Death.Generic" {
+		t.Fatalf("tag=%q err=%v", tag, err)
+	}
+	hasParams, _ := r.ReadBit()
+	if hasParams != 1 {
+		t.Fatalf("expected hasParams=1")
+	}
+	repBits, _ := r.ReadBits(12)
+	if repBits != (0x002 | 0x008 | 0x020) {
+		t.Fatalf("repBits=0x%x want 0x2a", repBits)
+	}
+	srcEmpty, _ := r.ReadBit()
+	tgtEmpty, _ := r.ReadBit()
+	if srcEmpty != 1 || tgtEmpty != 1 {
+		t.Fatalf("expected empty tag containers (1,1), got (%d,%d)", srcEmpty, tgtEmpty)
+	}
+	rawMagBits, _ := r.ReadUint32()
+	if math.Abs(float64(math.Float32frombits(rawMagBits))-42.5) > 0.01 {
+		t.Fatalf("RawMagnitude=%v want 42.5", math.Float32frombits(rawMagBits))
+	}
+	loc, err := ReadPackedVector(r, 10.0)
+	if err != nil {
+		t.Fatalf("ReadPackedVector: %v", err)
+	}
+	if math.Abs(loc.X-(-267120)) > 0.2 || math.Abs(loc.Y-(-12790)) > 0.2 || math.Abs(loc.Z-6312) > 0.2 {
+		t.Fatalf("loc=%+v mismatch", loc)
+	}
+	inst, err := r.ReadIntPacked64()
+	if err != nil || inst != 8 {
+		t.Fatalf("instigator=%d err=%v", inst, err)
+	}
+	if r.BitsLeft() != 0 {
+		t.Fatalf("expected 0 trailing bits, got %d", r.BitsLeft())
+	}
+}
+
+func TestQuestAndTaskReplicationPayloads(t *testing.T) {
+	qPayload, qBits := BuildQuestReplicationDeltaPayload(1, []QuestReplicationEntry{
+		{ElementID: 1, QuestIdIndex: 8, State: QuestStateActive},
+		{ElementID: 2, QuestIdIndex: 0, State: QuestStateAvailable},
+	})
+	// Header: 1 + 4*32 = 129 bits; per item: 32 (ElementID) + 17 = 49 bits -> 129 + 98 = 227 bits.
+	if qBits != 227 {
+		t.Fatalf("quest delta bits=%d want 227", qBits)
+	}
+	b := BuildActorCustomDeltaBunch(9, 2, nil, FieldQuestRunnerReplicatedQuests, QuestRunnerMaxNetFieldIndex, qPayload, qBits)
+	blocks, err := ParseActorContentBlocks(b.Data, b.DataBits, false)
+	if err != nil || len(blocks) != 1 || blocks[0].HasRepLayout {
+		t.Fatalf("unexpected blocks: err=%v blocks=%+v", err, blocks)
+	}
+	rpc, err := ParseActorRPC(blocks[0], QuestRunnerMaxNetFieldIndex)
+	if err != nil || rpc.FieldNetIndex != FieldQuestRunnerReplicatedQuests {
+		t.Fatalf("ParseActorRPC quest delta: err=%v field=%d", err, rpc.FieldNetIndex)
+	}
+
+	tPayload, tBits := BuildTaskReplicationDeltaPayload(1, []TaskReplicationEntry{
+		{ElementID: 1, TaskIdIndex: 3, CompletedTaskCount: 2, State: QuestTaskStateActive},
+	})
+	// Header: 129 bits; per item: 32 + 27 = 59 bits -> 188 bits.
+	if tBits != 188 {
+		t.Fatalf("task delta bits=%d want 188", tBits)
+	}
+	_ = tPayload
+
+	rw := NewRepWriter()
+	rw.WritePlayerFocusedQuests(RepQuestRunnerPlayerFocusedQuests, []FocusedQuestEntry{
+		{PlayerStateGUID: 4, QuestID: "CA00"},
+	})
+	data, bits := rw.Finish()
+	if len(data) == 0 || bits == 0 {
+		t.Fatalf("empty focused quests RepLayout")
+	}
+}

@@ -1,0 +1,131 @@
+package gameserver
+
+import (
+	"testing"
+	"time"
+
+	"github.com/openpak/minecraft-dungeons/internal/ue5"
+)
+
+func TestPhase5QuestRunnerNPCsGroundDropsProjectilesAndBossPhases(t *testing.T) {
+	s, p1, p2 := newTestPvESession(t)
+	p1.actorChByGUID[guidGameState] = 4
+	p1.playerStateGUID = 4
+	p2.spawnPos = ue5.Vec3{X: p1.spawnPos.X + 1500, Y: p1.spawnPos.Y + 1500, Z: p1.spawnPos.Z}
+
+	// 1. QuestRunner actor & NPCs spawn on streamed terrain.
+	s.ensureWorldEntitiesSpawned(p1)
+	s.mu.Lock()
+	qrCh := p1.actorChByGUID[guidQuestRunner]
+	npcCount := len(s.npcs)
+	s.mu.Unlock()
+	if qrCh == 0 {
+		t.Fatal("expected BP_QuestRunner_C ActorChannel to be opened on peer")
+	}
+	if npcCount < 8 {
+		t.Fatalf("expected Camp + Town Merchant/QuestGiver NPCs (>=8), got %d", npcCount)
+	}
+
+	// 2. Physical ground drops spawn and auto-collect within proximity radius.
+	startEm := p1.heroEmeralds
+	startSouls := p1.heroSouls
+	p1.heroSouls = 50
+	startSouls = 50
+	dropPos := ue5.Vec3{X: p1.spawnPos.X + 40, Y: p1.spawnPos.Y, Z: p1.spawnPos.Z}
+	s.spawnGroundDrop(dropKindEmerald, "SW.Area.Camp", dropPos, 25)
+	s.spawnGroundDrop(dropKindSoul, "SW.Area.Camp", dropPos, 15)
+	s.stepGroundDrops(time.Now())
+	if p1.heroEmeralds != startEm+25 {
+		t.Fatalf("expected emerald pickup +25: got %v want %v", p1.heroEmeralds, startEm+25)
+	}
+	if p1.heroSouls != startSouls+15 {
+		t.Fatalf("expected soul pickup +15: got %v want %v", p1.heroSouls, startSouls+15)
+	}
+
+	// 3. Flying enemy projectile damages Hero on impact and despawns cleanly.
+	startHP := p1.heroHealth
+	s.spawnProjectile(guidPkgProjSkeletonArrow, guidCDOProjSkeletonArrow, "SW.Area.Camp", false, nil,
+		ue5.Vec3{X: p1.spawnPos.X + 90, Y: p1.spawnPos.Y, Z: p1.spawnPos.Z},
+		p1.spawnPos, 1200, 15, cueStatusWebbed)
+	s.stepProjectiles(time.Now())
+	if p1.heroHealth >= startHP {
+		t.Fatalf("expected enemy projectile to damage hero: hp=%v start=%v", p1.heroHealth, startHP)
+	}
+	s.mu.Lock()
+	projLeft := len(s.projectiles)
+	s.mu.Unlock()
+	if projLeft != 0 {
+		t.Fatalf("expected impacted projectile to despawn, remaining=%d", projLeft)
+	}
+
+	// 4. Boss Phase 2 enrage (<50% HP) summons 2 escort minions once.
+	s.mu.Lock()
+	boss := s.addMobLocked(mobRedstoneMonstrosity, "SW.Area.Camp", ue5.Vec3{
+		X: p1.spawnPos.X + 120, Y: p1.spawnPos.Y, Z: p1.spawnPos.Z,
+	})
+	boss.HP = boss.MaxHP*0.5 + 5
+	beforeMobs := len(s.mobs)
+	s.mu.Unlock()
+	s.handlePlayerMeleeAttack(p1, true)
+	s.mu.Lock()
+	enraged := boss.Enraged
+	afterMobs := len(s.mobs)
+	s.mu.Unlock()
+	if !enraged || afterMobs != beforeMobs+2 {
+		t.Fatalf("expected boss Phase 2 enrage + 2 minions: enraged=%v mobs %d->%d", enraged, beforeMobs, afterMobs)
+	}
+
+	// 5. Creeper explosive attack damages Hero and self-destructs.
+	s.mu.Lock()
+	p1.heroHealth = p1.heroMaxHealth
+	creeper := s.addMobLocked(mobCreeper, "SW.Area.Camp", ue5.Vec3{
+		X: p1.spawnPos.X + 80, Y: p1.spawnPos.Y, Z: p1.spawnPos.Z,
+	})
+	s.mu.Unlock()
+	s.stepPvE(time.Now())
+	s.mu.Lock()
+	cAlive := creeper.Alive
+	hpAfter := p1.heroHealth
+	s.mu.Unlock()
+	if cAlive || hpAfter >= p1.heroMaxHealth {
+		t.Fatalf("expected Creeper to explode and damage hero: alive=%v hp=%v/%v", cAlive, hpAfter, p1.heroMaxHealth)
+	}
+
+	// 6. Smashable Emerald Pot breaks on melee swing and yields emeralds + ground drop.
+	s.mu.Lock()
+	pot := s.addLootPropLocked(lootKindEmeraldPot, "SW.Area.Camp", ue5.Vec3{
+		X: p1.spawnPos.X + 100, Y: p1.spawnPos.Y, Z: p1.spawnPos.Z,
+	})
+	emBeforePot := p1.heroEmeralds
+	s.mu.Unlock()
+	s.handlePlayerMeleeAttack(p1, false)
+	s.mu.Lock()
+	potOpened := pot.Opened
+	emAfterPot := p1.heroEmeralds
+	s.mu.Unlock()
+	if !potOpened || emAfterPot <= emBeforePot {
+		t.Fatalf("expected Emerald Pot to smash on melee swing: opened=%v em %v->%v", potOpened, emBeforePot, emAfterPot)
+	}
+
+	// 7. Standing near Camp Blacksmith NPC and triggering GA_Interact upgrades gear.
+	s.mu.Lock()
+	p1.heroEmeralds = 100
+	p1.heroSpringStones = 5
+	for _, n := range s.npcs {
+		if n.Role == npcRoleBlacksmith && n.AreaTag == "SW.Area.Camp" {
+			p1.spawnPos = n.Pos
+			break
+		}
+	}
+	// Mark Camp chests opened so GA_Interact routes to the Blacksmith NPC.
+	for _, c := range s.chests {
+		c.Opened = true
+	}
+	powBefore := p1.inventory[0].Items[0].ItemData.ItemPower
+	s.mu.Unlock()
+	s.handleInteractAbility(p1)
+	if p1.inventory[0].Items[0].ItemData.ItemPower != powBefore+5 {
+		t.Fatalf("expected Blacksmith NPC interact to upgrade item power %v -> %v, got %v",
+			powBefore, powBefore+5, p1.inventory[0].Items[0].ItemData.ItemPower)
+	}
+}

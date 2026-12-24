@@ -42,15 +42,15 @@ func TestQuestsAreasVendorsAndAccountPersistenceFallback(t *testing.T) {
 		t.Fatalf("purchase mismatch: items %d->%d em=%v", beforeCount, afterCount, p1.heroEmeralds)
 	}
 
-	// 4. Quest progression: defeating 3 Camp mobs completes CA_CampSkirmish (+100 XP -> Lv.2!).
+	// 4. Quest progression: defeating 3 Camp mobs completes CA00 ("Escape from Camp", +100 XP -> Lv.2!).
 	for i := 0; i < 3; i++ {
 		s.mu.Lock()
 		m := s.addMobLocked(mobZombie, "SW.Area.Camp", p1.spawnPos)
 		s.mu.Unlock()
 		s.onMobKilled(p1, m)
 	}
-	if !hasCompletedQuestLocked(p1, "CA_CampSkirmish") || p1.heroLevel < 2 {
-		t.Fatalf("expected CA_CampSkirmish completed and Lv>=2, got completed=%v lvl=%d", p1.completedQuests, p1.heroLevel)
+	if !hasCompletedQuestLocked(p1, "CA00") || p1.heroLevel < 2 {
+		t.Fatalf("expected CA00 completed and Lv>=2, got completed=%v lvl=%d", p1.completedQuests, p1.heroLevel)
 	}
 
 	// 5. Area teleports: Camp -> Town -> Camp -> Plains -> Forest -> FortHalls.

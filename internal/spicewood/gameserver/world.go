@@ -1076,15 +1076,40 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	s.mu.Lock()
 	worldAssetExports := peer.collectExportsLocked(
 		guidClassATRHealth,
+		guidPkgQuestRunner, guidCDOQuestRunner,
 		guidPkgWoodenChest, guidCDOWoodenChest,
 		guidPkgFancyChest, guidCDOFancyChest,
+		guidPkgEndChest, guidCDOEndChest,
+		guidPkgEmeraldPot, guidCDOEmeraldPot,
+		guidPkgSpringStonePot, guidCDOSpringStonePot,
+		guidPkgDropEmerald, guidCDODropEmerald,
+		guidPkgDropSoul, guidCDODropSoul,
+		guidPkgDropSpringStone, guidCDODropSpringStone,
+		guidPkgNPCBlacksmith, guidCDONPCBlacksmith,
+		guidPkgNPCEnchantsmith, guidCDONPCEnchantsmith,
+		guidPkgNPCMerchant, guidCDONPCMerchant,
+		guidPkgNPCQuestGiver, guidCDONPCQuestGiver,
+		guidPkgProjPlayerBow, guidCDOProjPlayerBow,
+		guidPkgProjPlayerCrossbow, guidCDOProjPlayerCrossbow,
+		guidPkgProjSkeletonArrow, guidCDOProjSkeletonArrow,
+		guidPkgProjSpiderWeb, guidCDOProjSpiderWeb,
+		guidPkgProjPillagerArrow, guidCDOProjPillagerArrow,
+		guidPkgProjSoulOrb, guidCDOProjSoulOrb,
 		guidPkgMobZombie, guidCDOMobZombie,
 		guidPkgMobSkeleton, guidCDOMobSkeleton,
 		guidPkgMobSpider, guidCDOMobSpider,
 		guidPkgMobCreeper, guidCDOMobCreeper,
 		guidPkgMobSlime, guidCDOMobSlime,
+		guidPkgMobVindicator, guidCDOMobVindicator,
+		guidPkgMobPillager, guidCDOMobPillager,
+		guidPkgMobWitch, guidCDOMobWitch,
+		guidPkgMobEnderman, guidCDOMobEnderman,
 		guidPkgMobVanguard, guidCDOMobVanguard,
 		guidPkgMobGeomancer, guidCDOMobGeomancer,
+		guidPkgMobRedstoneBoss, guidCDOMobRedstoneBoss,
+		guidPkgMobMossBoss, guidCDOMobMossBoss,
+		guidPkgMobSupremeEvoker, guidCDOMobSupremeEvoker,
+		guidPkgMobSoulConstruct, guidCDOMobSoulConstruct,
 	)
 	s.mu.Unlock()
 	if len(worldAssetExports) > 0 {
@@ -1102,8 +1127,9 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	// falling through unloaded floor cells during the initial loading screen.
 }
 
-// ensureWorldEntitiesSpawned replicates the active area's mobs and chests to
-// peer once World Partition terrain collision has streamed in.
+// ensureWorldEntitiesSpawned replicates BP_QuestRunner_C plus the active
+// area's mobs, NPCs, and chests/pots to peer once World Partition terrain
+// collision has streamed in.
 func (s *session) ensureWorldEntitiesSpawned(peer *cleanPeer) {
 	s.mu.Lock()
 	if !peer.worldSpawned || peer.worldEntitiesSpawned {
@@ -1115,11 +1141,13 @@ func (s *session) ensureWorldEntitiesSpawned(peer *cleanPeer) {
 	if area == "" {
 		area = "SW.Area.Camp"
 	}
+	s.initWorldNPCsLocked()
 	s.ensureAreaPopulatedLocked(area)
 	uid := peer.primaryUserID
 	s.mu.Unlock()
+	s.spawnQuestRunnerOnPeer(peer)
 	s.replicateAreaEntitiesToPeer(peer, area)
-	s.broker.log.Info("spicewood world mobs & chests spawned on streamed terrain",
+	s.broker.log.Info("spicewood world quest runner, NPCs, mobs & chests spawned on streamed terrain",
 		"party", s.partyID, "user", uid, "area", area)
 }
 
@@ -1813,22 +1841,6 @@ func (s *session) handleHeroSubobjectRPC(peer *cleanPeer, blk ue5.ActorContentBl
 				seq := peer.nextChSeqLocked(heroCh)
 				s.mu.Unlock()
 				s.sendBunch(peer, ue5.BuildASCClientActivateAbilitySucceedBunch(heroCh, seq, ascGUID, handle, pk))
-			}
-			switch handle {
-			case abilityHandleMeleeAttack:
-				s.handlePlayerMeleeAttack(peer, false)
-			case abilityHandleHeavyJumpAttack:
-				s.handlePlayerMeleeAttack(peer, true)
-			case abilityHandleHealthPotion:
-				s.handleHealthPotionAbility(peer)
-			case abilityHandleArtifact1, abilityHandleArtifact2, abilityHandleArtifact3:
-				s.handleArtifactAbility(peer, handle)
-			case abilityHandleRangedAttack:
-				s.handleRangedAttackAbility(peer)
-			case abilityHandleInteract:
-				s.handleInteractAbility(peer)
-			case abilityHandleReviveAlly:
-				s.handleReviveAlly(peer)
 			}
 			if handle == abilityHandleItemEquip {
 				if ev.SessionUID == 0 {

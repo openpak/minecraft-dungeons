@@ -6,8 +6,9 @@ import (
 	"github.com/openpak/minecraft-dungeons/internal/ue5"
 )
 
-// Static odd NetGUIDs for Switch v1.2.2.0 Enemy Blueprint packages and CDOs
-// verified from DT_MobType1Definition.json.
+// Static odd NetGUIDs for Switch v1.2.2.0 Enemy & Boss Blueprint packages and
+// CDOs verified from DT_MobType1Definition.json, DT_MobType2Definition.json,
+// and DT_MobType3Definition.json.
 const (
 	guidPkgMobZombie    uint64 = 141
 	guidCDOMobZombie    uint64 = 143
@@ -23,6 +24,24 @@ const (
 	guidCDOMobVanguard  uint64 = 163
 	guidPkgMobGeomancer uint64 = 165
 	guidCDOMobGeomancer uint64 = 167
+
+	// Phase 5 additional retail Elites & Bosses (DT_MobType1/2/3Definition.json).
+	guidPkgMobVindicator    uint64 = 331
+	guidCDOMobVindicator    uint64 = 333
+	guidPkgMobPillager      uint64 = 335
+	guidCDOMobPillager      uint64 = 337
+	guidPkgMobWitch         uint64 = 339
+	guidCDOMobWitch         uint64 = 341
+	guidPkgMobEnderman      uint64 = 343
+	guidCDOMobEnderman      uint64 = 345
+	guidPkgMobRedstoneBoss  uint64 = 347
+	guidCDOMobRedstoneBoss  uint64 = 349
+	guidPkgMobMossBoss      uint64 = 351
+	guidCDOMobMossBoss      uint64 = 353
+	guidPkgMobSupremeEvoker uint64 = 355
+	guidCDOMobSupremeEvoker uint64 = 357
+	guidPkgMobSoulConstruct uint64 = 359
+	guidCDOMobSoulConstruct uint64 = 361
 
 	tagLifeDead = "SW.State.Life.Dead"
 )
@@ -43,6 +62,22 @@ func init() {
 		{GUID: guidCDOMobVanguard, OuterGUID: guidPkgMobVanguard, Path: "Default__BP_SkeletonVanguard_C"},
 		{GUID: guidPkgMobGeomancer, OuterGUID: 0, Path: "/Game/Spicewood/Art/Characters/Enemies/Illagers/Geomancer/BP_Geomancer"},
 		{GUID: guidCDOMobGeomancer, OuterGUID: guidPkgMobGeomancer, Path: "Default__BP_Geomancer_C"},
+		{GUID: guidPkgMobVindicator, OuterGUID: 0, Path: "/Game/Spicewood/Art/Characters/Enemies/Illagers/Vindicator/BP_Vindicator"},
+		{GUID: guidCDOMobVindicator, OuterGUID: guidPkgMobVindicator, Path: "Default__BP_Vindicator_C"},
+		{GUID: guidPkgMobPillager, OuterGUID: 0, Path: "/Game/Spicewood/Art/Characters/Enemies/Illagers/Pillager/BP_Pillager"},
+		{GUID: guidCDOMobPillager, OuterGUID: guidPkgMobPillager, Path: "Default__BP_Pillager_C"},
+		{GUID: guidPkgMobWitch, OuterGUID: 0, Path: "/Game/Spicewood/Art/Characters/Enemies/Witch/BP_Witch"},
+		{GUID: guidCDOMobWitch, OuterGUID: guidPkgMobWitch, Path: "Default__BP_Witch_C"},
+		{GUID: guidPkgMobEnderman, OuterGUID: 0, Path: "/Game/Spicewood/Art/Characters/Enemies/Enderman/BP_Enderman"},
+		{GUID: guidCDOMobEnderman, OuterGUID: guidPkgMobEnderman, Path: "Default__BP_Enderman_C"},
+		{GUID: guidPkgMobRedstoneBoss, OuterGUID: 0, Path: "/Game/Spicewood/Art/Characters/Enemies/Bosses/Monstrosities/Redstone/BP_Monstrosity_RedStone"},
+		{GUID: guidCDOMobRedstoneBoss, OuterGUID: guidPkgMobRedstoneBoss, Path: "Default__BP_Monstrosity_RedStone_C"},
+		{GUID: guidPkgMobMossBoss, OuterGUID: 0, Path: "/Game/Spicewood/Art/Characters/Enemies/Bosses/Monstrosities/Moss/BP_Monstrosity_Moss"},
+		{GUID: guidCDOMobMossBoss, OuterGUID: guidPkgMobMossBoss, Path: "Default__BP_Monstrosity_Moss_C"},
+		{GUID: guidPkgMobSupremeEvoker, OuterGUID: 0, Path: "/Game/Spicewood/Art/Characters/Enemies/Bosses/Illager_SupremeEvoker/BP_Illager_SupremeEvoker"},
+		{GUID: guidCDOMobSupremeEvoker, OuterGUID: guidPkgMobSupremeEvoker, Path: "Default__BP_Illager_SupremeEvoker_C"},
+		{GUID: guidPkgMobSoulConstruct, OuterGUID: 0, Path: "/Game/Spicewood/Art/Characters/Enemies/Bosses/Soul_Construct/BP_SoulConstruct"},
+		{GUID: guidCDOMobSoulConstruct, OuterGUID: guidPkgMobSoulConstruct, Path: "Default__BP_SoulConstruct_C"},
 	}
 	for _, e := range mobExports {
 		staticNetGUIDDefs[e.GUID] = e
@@ -50,21 +85,26 @@ func init() {
 }
 
 type mobArchetype struct {
-	Name        string
-	TypeTag     string
-	PkgGUID     uint64
-	CDOGUID     uint64
-	MaxHP       float32
-	Speed       float64 // cm/s
-	Damage      float32
-	AttackRange float64 // cm
-	AggroRange  float64 // cm
-	AttackCD    time.Duration
-	XPReward    float32
-	SoulReward  float32
-	EmeraldMin  float32
-	DropChance  float64
-	IsBoss      bool
+	Name          string
+	TypeTag       string
+	PkgGUID       uint64
+	CDOGUID       uint64
+	MaxHP         float32
+	Speed         float64 // cm/s
+	Damage        float32
+	AttackRange   float64 // cm
+	AggroRange    float64 // cm
+	AttackCD      time.Duration
+	XPReward      float32
+	SoulReward    float32
+	EmeraldMin    float32
+	DropChance    float64
+	IsBoss        bool
+	IsExplosive   bool   // Creeper fuse & explosion
+	ProjPkgGUID   uint64 // non-zero => fires physical 3D projectile on attack
+	ProjCDOGUID   uint64
+	ProjSpeed     float64
+	ProjImpactCue string
 }
 
 var (
@@ -77,26 +117,55 @@ var (
 	mobSkeleton = mobArchetype{
 		Name: "Skeleton", TypeTag: "SW.Mob.Skeleton",
 		PkgGUID: guidPkgMobSkeleton, CDOGUID: guidCDOMobSkeleton,
-		MaxHP: 50, Speed: 260, Damage: 12, AttackRange: 440, AggroRange: 720,
+		MaxHP: 50, Speed: 260, Damage: 12, AttackRange: 480, AggroRange: 720,
 		AttackCD: 2100 * time.Millisecond, XPReward: 40, SoulReward: 18, EmeraldMin: 15, DropChance: 0.50,
+		ProjPkgGUID: guidPkgProjSkeletonArrow, ProjCDOGUID: guidCDOProjSkeletonArrow, ProjSpeed: 1200,
 	}
 	mobSpider = mobArchetype{
 		Name: "Spider", TypeTag: "SW.Mob.Spider",
 		PkgGUID: guidPkgMobSpider, CDOGUID: guidCDOMobSpider,
-		MaxHP: 55, Speed: 320, Damage: 11, AttackRange: 180, AggroRange: 660,
-		AttackCD: 1500 * time.Millisecond, XPReward: 40, SoulReward: 18, EmeraldMin: 15, DropChance: 0.50,
+		MaxHP: 55, Speed: 320, Damage: 11, AttackRange: 260, AggroRange: 660,
+		AttackCD: 1700 * time.Millisecond, XPReward: 40, SoulReward: 18, EmeraldMin: 15, DropChance: 0.50,
+		ProjPkgGUID: guidPkgProjSpiderWeb, ProjCDOGUID: guidCDOProjSpiderWeb, ProjSpeed: 900, ProjImpactCue: cueStatusWebbed,
 	}
 	mobCreeper = mobArchetype{
 		Name: "Creeper", TypeTag: "SW.Mob.Creeper",
 		PkgGUID: guidPkgMobCreeper, CDOGUID: guidCDOMobCreeper,
-		MaxHP: 65, Speed: 280, Damage: 24, AttackRange: 190, AggroRange: 650,
+		MaxHP: 65, Speed: 280, Damage: 28, AttackRange: 195, AggroRange: 650,
 		AttackCD: 2400 * time.Millisecond, XPReward: 55, SoulReward: 22, EmeraldMin: 20, DropChance: 0.60,
+		IsExplosive: true,
 	}
 	mobSlime = mobArchetype{
 		Name: "Slime", TypeTag: "SW.Mob.Slime",
 		PkgGUID: guidPkgMobSlime, CDOGUID: guidCDOMobSlime,
 		MaxHP: 80, Speed: 190, Damage: 14, AttackRange: 190, AggroRange: 600,
 		AttackCD: 1900 * time.Millisecond, XPReward: 50, SoulReward: 20, EmeraldMin: 18, DropChance: 0.55,
+	}
+	mobVindicator = mobArchetype{
+		Name: "Vindicator", TypeTag: "SW.Mob.Vindicator",
+		PkgGUID: guidPkgMobVindicator, CDOGUID: guidCDOMobVindicator,
+		MaxHP: 95, Speed: 300, Damage: 16, AttackRange: 190, AggroRange: 700,
+		AttackCD: 1500 * time.Millisecond, XPReward: 65, SoulReward: 24, EmeraldMin: 24, DropChance: 0.65,
+	}
+	mobPillager = mobArchetype{
+		Name: "Pillager", TypeTag: "SW.Mob.Pillager",
+		PkgGUID: guidPkgMobPillager, CDOGUID: guidCDOMobPillager,
+		MaxHP: 80, Speed: 260, Damage: 15, AttackRange: 520, AggroRange: 760,
+		AttackCD: 2000 * time.Millisecond, XPReward: 60, SoulReward: 22, EmeraldMin: 22, DropChance: 0.60,
+		ProjPkgGUID: guidPkgProjPillagerArrow, ProjCDOGUID: guidCDOProjPillagerArrow, ProjSpeed: 1350,
+	}
+	mobWitch = mobArchetype{
+		Name: "Witch", TypeTag: "SW.Mob.Witch",
+		PkgGUID: guidPkgMobWitch, CDOGUID: guidCDOMobWitch,
+		MaxHP: 90, Speed: 240, Damage: 16, AttackRange: 480, AggroRange: 740,
+		AttackCD: 2200 * time.Millisecond, XPReward: 70, SoulReward: 28, EmeraldMin: 28, DropChance: 0.70,
+		ProjPkgGUID: guidPkgProjSoulOrb, ProjCDOGUID: guidCDOProjSoulOrb, ProjSpeed: 950,
+	}
+	mobEnderman = mobArchetype{
+		Name: "Enderman", TypeTag: "SW.Mob.Enderman",
+		PkgGUID: guidPkgMobEnderman, CDOGUID: guidCDOMobEnderman,
+		MaxHP: 145, Speed: 340, Damage: 22, AttackRange: 210, AggroRange: 800,
+		AttackCD: 1600 * time.Millisecond, XPReward: 110, SoulReward: 40, EmeraldMin: 42, DropChance: 0.90, IsBoss: true,
 	}
 	mobVanguard = mobArchetype{
 		Name: "Vanguard", TypeTag: "SW.Mob.Vanguard",
@@ -107,8 +176,35 @@ var (
 	mobGeomancer = mobArchetype{
 		Name: "Geomancer", TypeTag: "SW.Mob.Geomancer",
 		PkgGUID: guidPkgMobGeomancer, CDOGUID: guidCDOMobGeomancer,
-		MaxHP: 120, Speed: 250, Damage: 18, AttackRange: 480, AggroRange: 800,
+		MaxHP: 120, Speed: 250, Damage: 18, AttackRange: 500, AggroRange: 800,
 		AttackCD: 2200 * time.Millisecond, XPReward: 120, SoulReward: 40, EmeraldMin: 45, DropChance: 1.0, IsBoss: true,
+		ProjPkgGUID: guidPkgProjSoulOrb, ProjCDOGUID: guidCDOProjSoulOrb, ProjSpeed: 880, ProjImpactCue: cueGeomancerPillar,
+	}
+	mobRedstoneMonstrosity = mobArchetype{
+		Name: "RedstoneMonstrosity", TypeTag: "SW.Mob.Monstrosity.RedStone",
+		PkgGUID: guidPkgMobRedstoneBoss, CDOGUID: guidCDOMobRedstoneBoss,
+		MaxHP: 320, Speed: 210, Damage: 28, AttackRange: 260, AggroRange: 880,
+		AttackCD: 2100 * time.Millisecond, XPReward: 260, SoulReward: 70, EmeraldMin: 90, DropChance: 1.0, IsBoss: true,
+	}
+	mobMossMonstrosity = mobArchetype{
+		Name: "MossMonstrosity", TypeTag: "SW.Mob.Monstrosity.Moss",
+		PkgGUID: guidPkgMobMossBoss, CDOGUID: guidCDOMobMossBoss,
+		MaxHP: 280, Speed: 220, Damage: 24, AttackRange: 250, AggroRange: 860,
+		AttackCD: 2000 * time.Millisecond, XPReward: 240, SoulReward: 65, EmeraldMin: 80, DropChance: 1.0, IsBoss: true,
+	}
+	mobSupremeEvoker = mobArchetype{
+		Name: "SupremeEvoker", TypeTag: "SW.Mob.SupremeEvoker",
+		PkgGUID: guidPkgMobSupremeEvoker, CDOGUID: guidCDOMobSupremeEvoker,
+		MaxHP: 300, Speed: 255, Damage: 24, AttackRange: 560, AggroRange: 900,
+		AttackCD: 2000 * time.Millisecond, XPReward: 300, SoulReward: 80, EmeraldMin: 100, DropChance: 1.0, IsBoss: true,
+		ProjPkgGUID: guidPkgProjSoulOrb, ProjCDOGUID: guidCDOProjSoulOrb, ProjSpeed: 1050, ProjImpactCue: cueGeomancerPillar,
+	}
+	mobSoulConstruct = mobArchetype{
+		Name: "SoulConstruct", TypeTag: "SW.Mob.SoulConstruct",
+		PkgGUID: guidPkgMobSoulConstruct, CDOGUID: guidCDOMobSoulConstruct,
+		MaxHP: 260, Speed: 230, Damage: 22, AttackRange: 500, AggroRange: 860,
+		AttackCD: 2100 * time.Millisecond, XPReward: 250, SoulReward: 75, EmeraldMin: 85, DropChance: 1.0, IsBoss: true,
+		ProjPkgGUID: guidPkgProjSoulOrb, ProjCDOGUID: guidCDOProjSoulOrb, ProjSpeed: 980, ProjImpactCue: cueSoulStompRipple,
 	}
 )
 
@@ -127,6 +223,7 @@ type mobEntity struct {
 	MaxHP          float32
 	Alive          bool
 	Despawned      bool
+	Enraged        bool // Boss Phase 2 (<50% HP) triggered
 	DeadAt         time.Time
 	RespawnAt      time.Time
 	LastAttackAt   time.Time
@@ -190,8 +287,6 @@ func (s *session) replicateMobToPeer(peer *cleanPeer, mob *mobEntity) {
 	mobCh := peer.allocActorChannelLocked(mob.ActorGUID)
 	mobSeq := peer.nextChSeqLocked(mobCh)
 	pos := mob.Pos
-	rot := mob.Rot
-	vel := mob.Vel
 	hp, maxHP := mob.HP, mob.MaxHP
 	alive := mob.Alive
 	actorGUID := mob.ActorGUID
@@ -209,8 +304,6 @@ func (s *session) replicateMobToPeer(peer *cleanPeer, mob *mobEntity) {
 	rw.WriteRole(ue5.RepActorRemoteRole, ue5.RoleSimulatedProxy)
 	rw.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
 	rw.WriteUint8(ue5.RepCharacterReplicatedMovementMode, ue5.MoveModeWalking)
-	_ = rot
-	_ = vel
 	repData, repBits := rw.Finish()
 	tail, tailBits := ue5.BuildDungeonsCharacterChannelOpenTail(arch.TypeTag)
 
@@ -300,6 +393,8 @@ func (s *session) broadcastMobDeath(mob *mobEntity) {
 	s.mu.Lock()
 	actorGUID := mob.ActorGUID
 	ascGUID := mob.ASCGUID
+	pos := mob.Pos
+	isExplosive := mob.Arch.IsExplosive
 	type target struct {
 		p   *cleanPeer
 		ch  uint32
@@ -325,6 +420,15 @@ func (s *session) broadcastMobDeath(mob *mobEntity) {
 	for _, t := range targets {
 		s.sendBunch(t.p, ue5.BuildSubobjectUpdateBunch(t.ch, t.seq, nil, ascGUID, ascData, ascBits))
 	}
+	deathCue := cueDeathGeneric
+	if isExplosive {
+		deathCue = cueExplosionCreeper
+	}
+	s.broadcastGameplayCue(actorGUID, ascGUID, deathCue, ue5.GameplayCueParams{
+		HasLocation:    true,
+		Location:       pos,
+		InstigatorGUID: actorGUID,
+	})
 }
 
 func (s *session) broadcastMobMovement(mob *mobEntity) {

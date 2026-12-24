@@ -6,8 +6,8 @@ import (
 	"github.com/openpak/minecraft-dungeons/internal/ue5"
 )
 
-// areaDefinition describes a verified Overworld or Dungeon biome from
-// DT_WorldTeleportPoints_Area.json (Switch v1.2.2.0).
+// areaDefinition describes a verified Overworld or Dungeon biome extracted from
+// DT_WorldTeleportPoints_Area.json and DT_MinecartStations.json (Switch v1.2.2.0).
 type areaDefinition struct {
 	Tag        string
 	Name       string
@@ -25,12 +25,13 @@ type areaMobSpawn struct {
 }
 
 type areaChestSpawn struct {
-	Fancy bool
-	DX    float64
-	DY    float64
+	Kind lootChestKind
+	DX   float64
+	DY   float64
 }
 
-// worldAreas maps AreaTag -> verified coordinates, biome mob waves, and loot chests.
+// worldAreas maps AreaTag -> verified retail coordinates, biome mob/boss waves,
+// and loot chests/pots across the entire Switch v1.2.2.0 Overworld.
 var worldAreas = map[string]areaDefinition{
 	"SW.Area.Camp": {
 		Tag:      "SW.Area.Camp",
@@ -46,24 +47,44 @@ var worldAreas = map[string]areaDefinition{
 		FloorZ:   4250,
 		VoidZ:    3700,
 		ChestSpecs: []areaChestSpawn{
-			{Fancy: true, DX: 220, DY: 180},
+			{Kind: lootKindFancyChest, DX: 220, DY: 180},
+			{Kind: lootKindEmeraldPot, DX: -210, DY: 140},
+		},
+	},
+	"SW.Area.Plains.A1": {
+		Tag:      "SW.Area.Plains.A1",
+		Name:     "Plains Barn",
+		SpawnPos: ue5.Vec3{X: 29000, Y: 36881, Z: 4390}, // SW.MinecartStation.PlainsA1.Barn
+		FloorZ:   4300,
+		VoidZ:    3800,
+		MobSpecs: []areaMobSpawn{
+			{Arch: mobZombie, DX: 480, DY: 140},
+			{Arch: mobVindicator, DX: 580, DY: -160},
+			{Arch: mobPillager, DX: -520, DY: 220},
+			{Arch: mobZombie, DX: 320, DY: 460},
+		},
+		ChestSpecs: []areaChestSpawn{
+			{Kind: lootKindWoodenChest, DX: 220, DY: -150},
+			{Kind: lootKindEmeraldPot, DX: -240, DY: -180},
 		},
 	},
 	"SW.Area.Plains.A2": {
 		Tag:      "SW.Area.Plains.A2",
-		Name:     "Plains",
+		Name:     "Plains Oasis",
 		SpawnPos: ue5.Vec3{X: -30273, Y: 80000, Z: 1260}, // TpPointToPlainsA2Entrance
 		FloorZ:   1171,
 		VoidZ:    700,
 		MobSpecs: []areaMobSpawn{
 			{Arch: mobZombie, DX: 520, DY: 140},
 			{Arch: mobCreeper, DX: 640, DY: -180},
-			{Arch: mobSkeleton, DX: -540, DY: 260},
+			{Arch: mobPillager, DX: -540, DY: 260},
 			{Arch: mobSlime, DX: 300, DY: 560},
+			{Arch: mobRedstoneMonstrosity, DX: 820, DY: 340},
 		},
 		ChestSpecs: []areaChestSpawn{
-			{Fancy: false, DX: 240, DY: -160},
-			{Fancy: true, DX: -340, DY: -220},
+			{Kind: lootKindWoodenChest, DX: 240, DY: -160},
+			{Kind: lootKindFancyChest, DX: -340, DY: -220},
+			{Kind: lootKindSpringStonePot, DX: 190, DY: 240},
 		},
 	},
 	"SW.Area.Forest.A1": {
@@ -74,12 +95,14 @@ var worldAreas = map[string]areaDefinition{
 		VoidZ:    1400,
 		MobSpecs: []areaMobSpawn{
 			{Arch: mobSpider, DX: 540, DY: 180},
-			{Arch: mobSkeleton, DX: 620, DY: -200},
+			{Arch: mobWitch, DX: 620, DY: -200},
 			{Arch: mobCreeper, DX: -520, DY: 300},
-			{Arch: mobGeomancer, DX: 780, DY: 340},
+			{Arch: mobGeomancer, DX: -640, DY: -240},
+			{Arch: mobMossMonstrosity, DX: 820, DY: 320},
 		},
 		ChestSpecs: []areaChestSpawn{
-			{Fancy: true, DX: 260, DY: -180},
+			{Kind: lootKindFancyChest, DX: 260, DY: -180},
+			{Kind: lootKindEmeraldPot, DX: -240, DY: 160},
 		},
 	},
 	"SW.Area.Desert.A1": {
@@ -91,10 +114,13 @@ var worldAreas = map[string]areaDefinition{
 		MobSpecs: []areaMobSpawn{
 			{Arch: mobZombie, DX: 560, DY: 160},
 			{Arch: mobSkeleton, DX: -540, DY: 220},
-			{Arch: mobVanguard, DX: 760, DY: -220},
+			{Arch: mobVanguard, DX: 740, DY: -220},
+			{Arch: mobEnderman, DX: -680, DY: -240},
+			{Arch: mobSoulConstruct, DX: 840, DY: 280},
 		},
 		ChestSpecs: []areaChestSpawn{
-			{Fancy: true, DX: 240, DY: 200},
+			{Kind: lootKindFancyChest, DX: 240, DY: 200},
+			{Kind: lootKindSpringStonePot, DX: -220, DY: 180},
 		},
 	},
 	"SW.Area.Desert.A1.FortHalls": {
@@ -104,21 +130,53 @@ var worldAreas = map[string]areaDefinition{
 		FloorZ:   2692,
 		VoidZ:    2200,
 		MobSpecs: []areaMobSpawn{
-			{Arch: mobSkeleton, DX: 480, DY: 140},
-			{Arch: mobSpider, DX: -480, DY: 180},
-			{Arch: mobCreeper, DX: 540, DY: -220},
-			{Arch: mobVanguard, DX: 740, DY: 280},
-			{Arch: mobGeomancer, DX: -680, DY: -260},
+			{Arch: mobPillager, DX: 480, DY: 140},
+			{Arch: mobVindicator, DX: -480, DY: 180},
+			{Arch: mobVanguard, DX: 560, DY: -220},
+			{Arch: mobGeomancer, DX: -640, DY: -260},
+			{Arch: mobSupremeEvoker, DX: 820, DY: 280},
 		},
 		ChestSpecs: []areaChestSpawn{
-			{Fancy: true, DX: 220, DY: -160},
-			{Fancy: true, DX: -260, DY: 200},
+			{Kind: lootKindEndChest, DX: 220, DY: -160},
+			{Kind: lootKindFancyChest, DX: -260, DY: 200},
+		},
+	},
+	"SW.Area.Meadow.A1": {
+		Tag:      "SW.Area.Meadow.A1",
+		Name:     "Singer's Haven Meadow",
+		SpawnPos: ue5.Vec3{X: -78099, Y: 174481, Z: 6790}, // SW.MinecartStation.MeadowA1.SingersHaven
+		FloorZ:   6700,
+		VoidZ:    6200,
+		MobSpecs: []areaMobSpawn{
+			{Arch: mobSlime, DX: 520, DY: 160},
+			{Arch: mobVindicator, DX: -500, DY: 200},
+			{Arch: mobEnderman, DX: 740, DY: -240},
+		},
+		ChestSpecs: []areaChestSpawn{
+			{Kind: lootKindFancyChest, DX: 240, DY: -180},
+			{Kind: lootKindEmeraldPot, DX: -220, DY: -160},
+		},
+	},
+	"SW.Area.Carapace.A1": {
+		Tag:      "SW.Area.Carapace.A1",
+		Name:     "Carapace Centre",
+		SpawnPos: ue5.Vec3{X: -78980, Y: 216400, Z: 7190}, // SW.MinecartStation.CarapaceA1.Centre
+		FloorZ:   7100,
+		VoidZ:    6600,
+		MobSpecs: []areaMobSpawn{
+			{Arch: mobWitch, DX: 520, DY: 180},
+			{Arch: mobCreeper, DX: -500, DY: 220},
+			{Arch: mobSoulConstruct, DX: 780, DY: -240},
+		},
+		ChestSpecs: []areaChestSpawn{
+			{Kind: lootKindEndChest, DX: 240, DY: 180},
+			{Kind: lootKindSpringStonePot, DX: -200, DY: 200},
 		},
 	},
 }
 
-// ensureAreaPopulatedLocked lazily spawns an area's mobs and chests the first
-// time any party member teleports into it.
+// ensureAreaPopulatedLocked lazily spawns an area's mobs and chests/pots the
+// first time any party member teleports into it.
 func (s *session) ensureAreaPopulatedLocked(areaTag string) ([]*mobEntity, []*lootChestEntity) {
 	def, ok := worldAreas[areaTag]
 	if !ok {
@@ -151,7 +209,7 @@ func (s *session) ensureAreaPopulatedLocked(areaTag string) ([]*mobEntity, []*lo
 	}
 	if !hasChests {
 		for _, cs := range def.ChestSpecs {
-			c := s.addChestLocked(cs.Fancy, areaTag, ue5.Vec3{
+			c := s.addLootPropLocked(cs.Kind, areaTag, ue5.Vec3{
 				X: def.SpawnPos.X + cs.DX,
 				Y: def.SpawnPos.Y + cs.DY,
 				Z: def.FloorZ,
@@ -172,8 +230,8 @@ func voidThresholdForArea(areaTag string) float64 {
 
 // teleportPeerToArea moves peer cleanly to areaTag's verified spawn point,
 // engages the terrain-stream hold window so World Partition cells finish
-// loading underneath the StreamingSource, spawns the destination area's mobs
-// and chests after terrain settles, and persists activeAreaTag.
+// loading underneath the StreamingSource, spawns the destination area's mobs,
+// NPCs, and chests/pots after terrain settles, and persists activeAreaTag.
 func (s *session) teleportPeerToArea(peer *cleanPeer, areaTag string) bool {
 	def, ok := worldAreas[areaTag]
 	if !ok {
@@ -207,7 +265,7 @@ func (s *session) teleportPeerToArea(peer *cleanPeer, areaTag string) bool {
 	s.broker.log.Info("spicewood hero teleported to area",
 		"party", s.partyID, "area", areaTag, "name", def.Name, "x", dest.X, "y", dest.Y, "z", dest.Z)
 
-	// Replicate destination area's mobs & chests once destination terrain finishes streaming.
+	// Replicate destination area's mobs, NPCs & chests once terrain finishes streaming.
 	time.AfterFunc(terrainStreamHoldWindow+500*time.Millisecond, func() {
 		select {
 		case <-s.stopCh:
@@ -224,6 +282,7 @@ func (s *session) replicateAreaEntitiesToPeer(peer *cleanPeer, areaTag string) {
 	s.mu.Lock()
 	var mobs []*mobEntity
 	var chests []*lootChestEntity
+	var npcs []*npcEntity
 	for _, m := range s.mobs {
 		if !m.Despawned && (areaTag == "" || m.AreaTag == areaTag) {
 			mobs = append(mobs, m)
@@ -234,12 +293,20 @@ func (s *session) replicateAreaEntitiesToPeer(peer *cleanPeer, areaTag string) {
 			chests = append(chests, c)
 		}
 	}
+	for _, n := range s.npcs {
+		if areaTag == "" || n.AreaTag == areaTag {
+			npcs = append(npcs, n)
+		}
+	}
 	s.mu.Unlock()
 	for _, m := range mobs {
 		s.replicateMobToPeer(peer, m)
 	}
 	for _, c := range chests {
 		s.replicateChestToPeer(peer, c)
+	}
+	for _, n := range npcs {
+		s.replicateNPCToPeer(peer, n)
 	}
 }
 
@@ -260,7 +327,8 @@ func (s *session) handleTownTeleport(peer *cleanPeer) {
 }
 
 // handleAreaTeleportAbility teleports peer to a requested area tag (from event
-// target tags) or advances through the verified Overworld adventure circuit.
+// target tags or Minecart station tags) or advances through the verified
+// Overworld adventure circuit.
 func (s *session) handleAreaTeleportAbility(peer *cleanPeer, targetTags []string) {
 	for _, t := range targetTags {
 		if _, ok := worldAreas[t]; ok {
@@ -271,10 +339,13 @@ func (s *session) handleAreaTeleportAbility(peer *cleanPeer, targetTags []string
 	order := []string{
 		"SW.Area.Camp",
 		"SW.Area.Town",
+		"SW.Area.Plains.A1",
 		"SW.Area.Plains.A2",
 		"SW.Area.Forest.A1",
 		"SW.Area.Desert.A1",
 		"SW.Area.Desert.A1.FortHalls",
+		"SW.Area.Meadow.A1",
+		"SW.Area.Carapace.A1",
 	}
 	s.mu.Lock()
 	cur := peer.activeAreaTag

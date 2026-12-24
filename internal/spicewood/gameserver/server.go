@@ -472,6 +472,7 @@ type cleanPeer struct {
 	activeQuestID                 string
 	completedQuests               []string
 	questKills                    map[string]int
+	questChests                   map[string]int
 	initialSpawnPos               ue5.Vec3
 	spawnPos                      ue5.Vec3
 	heroRot                       ue5.Rotator
@@ -517,8 +518,15 @@ type session struct {
 	peers       map[netip.AddrPort]*cleanPeer
 	mobs        []*mobEntity
 	chests      []*lootChestEntity
+	npcs        []*npcEntity
+	drops       []*groundDropEntity
+	projectiles []*projectileEntity
 	nextMobID   uint64
 	nextChestID uint64
+	nextNPCID   uint64
+	nextDropID  uint64
+	nextProjID  uint64
+	questRepKey int32
 	nextSlot    int
 	sessionODT  string
 	sessionFtr  uint32

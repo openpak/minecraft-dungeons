@@ -5,7 +5,9 @@ import (
 )
 
 type questDefinition struct {
-	ID            string
+	ID            string // Retail DT_QuestLibraries.json id (e.g. "CA00", "CA01", "TOa1_S01_A")
+	LibraryIndex  uint8  // 0-based index across DT_QuestLibraries.json (CA00=8, CA01=0, TOa1_S01_A=39)
+	TaskIndex     uint16 // Primary tracked subgoal task index
 	Title         string
 	AreaTag       string
 	TargetKills   int
@@ -17,30 +19,38 @@ type questDefinition struct {
 	DropRare      bool
 }
 
+// worldQuests maps our authoritative progression chain to real Switch v1.2.2.0
+// DT_QuestLibraries.json quest IDs and global LibraryIndices so BP_QuestRunner_C
+// displays authentic titles, icons, and progress directly on the Switch HUD.
 var worldQuests = []questDefinition{
 	{
-		ID: "CA_CampSkirmish", Title: "Clear the Camp Perimeter",
+		ID: "CA00", LibraryIndex: 8, TaskIndex: 3, Title: "Escape from Camp",
 		AreaTag: "SW.Area.Camp", TargetKills: 3,
 		XPReward: 100, EmeraldReward: 50, SpringReward: 3, DropRare: true,
 	},
 	{
-		ID: "CA_CampTreasure", Title: "Claim Camp Supplies",
+		ID: "TOa1_S01_A", LibraryIndex: 39, TaskIndex: 1, Title: "The Merchant",
 		AreaTag: "SW.Area.Camp", TargetChests: 1,
 		XPReward: 60, EmeraldReward: 35, SpringReward: 2,
 	},
 	{
-		ID: "PLa2_PlainsHunt", Title: "Plains Patrol",
+		ID: "CA01", LibraryIndex: 0, TaskIndex: 1, Title: "Plains A1: Core Quest",
+		AreaTag: "SW.Area.Plains.A1", TargetKills: 4,
+		XPReward: 160, EmeraldReward: 85, SpringReward: 4, DropRare: true,
+	},
+	{
+		ID: "PLa2_S15_A", LibraryIndex: 32, TaskIndex: 1, Title: "Supply Raid",
 		AreaTag: "SW.Area.Plains.A2", TargetKills: 4,
 		XPReward: 180, EmeraldReward: 100, SpringReward: 5, DropRare: true,
 	},
 	{
-		ID: "FOa1_ForestBoss", Title: "Defeat the Forest Geomancer",
-		AreaTag: "SW.Area.Forest.A1", TargetBossTag: "SW.Mob.Geomancer",
+		ID: "FOa1_S10_A", LibraryIndex: 24, TaskIndex: 1, Title: "The Cleric's Apprentice",
+		AreaTag: "SW.Area.Forest.A1", TargetBossTag: "SW.Mob.Monstrosity.Moss",
 		XPReward: 250, EmeraldReward: 150, SpringReward: 8, DropRare: true,
 	},
 	{
-		ID: "DEa1_FortHalls", Title: "Conquer Fortress Halls",
-		AreaTag: "SW.Area.Desert.A1.FortHalls", TargetBossTag: "SW.Mob.Vanguard",
+		ID: "DEa1_S12_A", LibraryIndex: 25, TaskIndex: 1, Title: "Fortress Halls",
+		AreaTag: "SW.Area.Desert.A1.FortHalls", TargetBossTag: "SW.Mob.SupremeEvoker",
 		XPReward: 350, EmeraldReward: 200, SpringReward: 10, DropRare: true,
 	},
 }
@@ -54,6 +64,18 @@ func hasCompletedQuestLocked(peer *cleanPeer, questID string) bool {
 	return false
 }
 
+func firstIncompleteQuestIDLocked(peer *cleanPeer) string {
+	for _, q := range worldQuests {
+		if !hasCompletedQuestLocked(peer, q.ID) {
+			return q.ID
+		}
+	}
+	if len(worldQuests) > 0 {
+		return worldQuests[0].ID
+	}
+	return ""
+}
+
 func completeQuestLocked(peer *cleanPeer, q questDefinition) (leveledUp bool, droppedItem string) {
 	peer.completedQuests = append(peer.completedQuests, q.ID)
 	leveledUp = grantHeroXPLocked(peer, q.XPReward)
@@ -62,18 +84,12 @@ func completeQuestLocked(peer *cleanPeer, q questDefinition) (leveledUp bool, dr
 	if q.DropRare {
 		droppedItem = grantRolledLootLocked(peer, true)
 	}
-	// Advance activeQuestID to the next incomplete quest.
-	peer.activeQuestID = ""
-	for _, next := range worldQuests {
-		if !hasCompletedQuestLocked(peer, next.ID) {
-			peer.activeQuestID = next.ID
-			break
-		}
-	}
+	peer.activeQuestID = firstIncompleteQuestIDLocked(peer)
 	return leveledUp, droppedItem
 }
 
 func (s *session) onQuestMobKilled(peers []*cleanPeer, mob *mobEntity) {
+	anyProgressed := false
 	for _, p := range peers {
 		var completed []questDefinition
 		leveledUp := false
@@ -83,6 +99,7 @@ func (s *session) onQuestMobKilled(peers []*cleanPeer, mob *mobEntity) {
 			p.questKills = map[string]int{}
 		}
 		p.questKills[mob.AreaTag]++
+		anyProgressed = true
 		for _, q := range worldQuests {
 			if hasCompletedQuestLocked(p, q.ID) {
 				continue
@@ -108,11 +125,13 @@ func (s *session) onQuestMobKilled(peers []*cleanPeer, mob *mobEntity) {
 				completed = append(completed, q)
 			}
 		}
+		heroPos := p.spawnPos
 		s.mu.Unlock()
 		for _, q := range completed {
 			s.broker.log.Info("spicewood quest completed",
 				"party", s.partyID, "quest", q.ID, "title", q.Title,
 				"xp", q.XPReward, "emeralds", q.EmeraldReward, "item", dropped)
+			s.sendHeroGameplayCue(p, cuePickupDefault, heroPos, q.XPReward)
 		}
 		if len(completed) > 0 {
 			s.syncHeroXP(p)
@@ -126,6 +145,9 @@ func (s *session) onQuestMobKilled(peers []*cleanPeer, mob *mobEntity) {
 			s.saveHeroStateAsync(p)
 		}
 	}
+	if anyProgressed {
+		s.broadcastQuestRunnerUpdate()
+	}
 }
 
 func (s *session) onQuestChestOpened(peer *cleanPeer, chest *lootChestEntity) {
@@ -133,11 +155,18 @@ func (s *session) onQuestChestOpened(peer *cleanPeer, chest *lootChestEntity) {
 	leveledUp := false
 	dropped := ""
 	s.mu.Lock()
+	if peer.questChests == nil {
+		peer.questChests = map[string]int{}
+	}
+	peer.questChests[chest.AreaTag]++
 	for _, q := range worldQuests {
 		if hasCompletedQuestLocked(peer, q.ID) || q.TargetChests <= 0 {
 			continue
 		}
 		if q.AreaTag != "" && q.AreaTag != chest.AreaTag {
+			continue
+		}
+		if peer.questChests[q.AreaTag] < q.TargetChests {
 			continue
 		}
 		lvl, item := completeQuestLocked(peer, q)
@@ -149,11 +178,13 @@ func (s *session) onQuestChestOpened(peer *cleanPeer, chest *lootChestEntity) {
 		}
 		completed = append(completed, q)
 	}
+	heroPos := peer.spawnPos
 	s.mu.Unlock()
 	for _, q := range completed {
 		s.broker.log.Info("spicewood quest completed",
 			"party", s.partyID, "quest", q.ID, "title", q.Title,
 			"xp", q.XPReward, "emeralds", q.EmeraldReward)
+		s.sendHeroGameplayCue(peer, cuePickupDefault, heroPos, q.XPReward)
 	}
 	if len(completed) > 0 {
 		s.syncHeroXP(peer)
@@ -166,17 +197,12 @@ func (s *session) onQuestChestOpened(peer *cleanPeer, chest *lootChestEntity) {
 		}
 		s.saveHeroStateAsync(peer)
 	}
+	s.broadcastQuestRunnerUpdate()
 }
 
 func (s *session) handleTrackOrActivateQuest(peer *cleanPeer, targetTags []string) {
 	s.mu.Lock()
-	chosen := peer.activeQuestID
-	for _, q := range worldQuests {
-		if !hasCompletedQuestLocked(peer, q.ID) {
-			chosen = q.ID
-			break
-		}
-	}
+	chosen := firstIncompleteQuestIDLocked(peer)
 	if len(targetTags) > 0 && targetTags[0] != "" {
 		chosen = targetTags[0]
 	}
@@ -184,5 +210,6 @@ func (s *session) handleTrackOrActivateQuest(peer *cleanPeer, targetTags []strin
 	s.mu.Unlock()
 	s.broker.log.Info("spicewood quest tracked/activated",
 		"party", s.partyID, "quest", chosen)
+	s.broadcastQuestRunnerUpdate()
 	s.saveHeroStateAsync(peer)
 }

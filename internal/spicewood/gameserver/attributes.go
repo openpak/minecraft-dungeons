@@ -540,10 +540,12 @@ func (s *session) handleHealthPotionAbility(peer *cleanPeer) {
 	heal := peer.heroMaxHealth * 0.60
 	peer.heroHealth = float32(math.Min(float64(peer.heroMaxHealth), float64(peer.heroHealth+heal)))
 	hp, maxHP, charges := peer.heroHealth, peer.heroMaxHealth, peer.heroPotionCharges
+	pos := peer.spawnPos
 	s.mu.Unlock()
 
 	s.broker.log.Info("spicewood GA_HealthPotion applied",
 		"party", s.partyID, "hp", hp, "maxHP", maxHP, "chargesLeft", charges)
+	s.sendHeroGameplayCue(peer, cuePotionHealth, pos, heal)
 	s.syncHeroHealth(peer)
 }
 
@@ -597,6 +599,7 @@ func (s *session) handleArtifactAbility(peer *cleanPeer, handle int32) {
 
 	s.broker.log.Info("spicewood GA_Artifact applied",
 		"party", s.partyID, "slot", slotTag, "artifact", artTag, "soulsLeft", soulsLeft)
+	s.sendHeroGameplayCue(peer, cueForArtifact(artTag), casterPos, soulCost)
 	s.syncHeroSouls(peer)
 	for _, hp := range healedPeers {
 		s.syncHeroHealth(hp)
