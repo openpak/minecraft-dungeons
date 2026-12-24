@@ -1,6 +1,9 @@
 package ue5
 
-import "math"
+import (
+	"math"
+	"math/bits"
+)
 
 // UE 5.6 ENetRole values (EngineNetVer 42 > 16: FByteProperty::NetSerializeItem
 // at 0x42ae48 serializes 64 - clz(ROLE_MAX=4) = 3 bits via SerializeBits).
@@ -126,6 +129,7 @@ const (
 	RPCASCServerEndAbility                     uint32 = 40
 	RPCASCServerSetInputPressed                uint32 = 43
 	RPCASCServerSetInputReleased               uint32 = 44
+	RPCASCServerSetReplicatedTargetData        uint32 = 46 // (FGameplayAbilitySpecHandle, FPredictionKey, FGameplayAbilityTargetDataHandle, FGameplayTag, FPredictionKey)
 	RPCASCServerTryActivateAbility             uint32 = 49 // (FGameplayAbilitySpecHandle, bool, FPredictionKey)
 	RPCASCServerTryActivateAbilityWithData     uint32 = 50 // (FGameplayAbilitySpecHandle, bool, FPredictionKey, FGameplayEventData)
 
@@ -187,6 +191,7 @@ const (
 	RPCHeroServerPlayerOutDialogue  uint32 = 53 // APlayerCharacter::Server_PlayerOutDialogue() (0x35)
 	RPCHeroServerPlayerOutMenu      uint32 = 54 // APlayerCharacter::Server_PlayerOutMenu() (0x36)
 	RPCHeroSetReadyToPlayInternal   uint32 = 55 // APlayerCharacter::SetReadyToPlayInternal()
+	RPCHeroServerSetPlayerName      uint32 = 58 // APlayerCharacter::Server_*(FString PlayerName)
 )
 
 // NetGUIDExportFlags matches UE 5.6 FNetGUIDCache::InternalLoadObject (0x2eb1d3c).
@@ -1062,6 +1067,315 @@ func ParseServerTryActivateAbility(paramPayload []byte, paramBits int) (handle i
 		pk = p
 	}
 	return handle, inputPressed, pk, nil
+}
+
+// TagNetIndexBits returns NetIndexTrueBitNum for UE 5.6 GameplayTag fast
+// replication given the client's NMT_Login NumGameplayTagNodes count.
+// Valid net indices span [0, numGameplayTagNodes] inclusive (InvalidTagNetIndex
+// == numGameplayTagNodes), requiring bits.Len(uint(numGameplayTagNodes)) bits.
+func TagNetIndexBits(numGameplayTagNodes int) int {
+	if numGameplayTagNodes <= 0 {
+		return 13 // Spicewood Switch v1.2.2.0 default (~5000 tags -> 13 bits)
+	}
+	n := bits.Len(uint(numGameplayTagNodes))
+	if n < 1 {
+		return 1
+	}
+	if n > 16 {
+		return 16
+	}
+	return n
+}
+
+// GameplayTagNetIndexFirstBitSegment matches DefaultGameplayTags.ini
+// NetIndexFirstBitSegment=16 (verified against 0x25b1430).
+const GameplayTagNetIndexFirstBitSegment = 16
+
+// ReadGameplayTag decodes FGameplayTag::NetSerialize (0x25b3404, EngineNetVer=42)
+// supporting both FastReplication=0 (FName) and FastReplication=1 (NetIndex via
+// SerializeTagNetIndex at 0x25b1430).
+func ReadGameplayTag(r *BitReader, tagNetIndexBits int) (tag string, netIndex uint16, err error) {
+	useFast, err := r.ReadBit()
+	if err != nil {
+		return "", 0, err
+	}
+	if useFast == 0 {
+		useDyn, err := r.ReadBit()
+		if err != nil {
+			return "", 0, err
+		}
+		if useDyn != 0 {
+			// Dynamic tag replication is disabled in Spicewood (bDynamicReplication=False).
+			return "", 0, nil
+		}
+		name, err := r.ReadFName()
+		if err != nil {
+			return "", 0, err
+		}
+		return name, 0, nil
+	}
+	if tagNetIndexBits <= 0 {
+		tagNetIndexBits = 13
+	}
+	if tagNetIndexBits <= GameplayTagNetIndexFirstBitSegment {
+		v, err := r.ReadBits(tagNetIndexBits)
+		if err != nil {
+			return "", 0, err
+		}
+		return "", uint16(v), nil
+	}
+	v, err := r.ReadBits(GameplayTagNetIndexFirstBitSegment + 1)
+	if err != nil {
+		return "", 0, err
+	}
+	if v&(1<<GameplayTagNetIndexFirstBitSegment) != 0 {
+		hi, err := r.ReadBits(tagNetIndexBits - GameplayTagNetIndexFirstBitSegment)
+		if err != nil {
+			return "", 0, err
+		}
+		mask := uint64((1 << GameplayTagNetIndexFirstBitSegment) - 1)
+		v = (v & mask) | (hi << GameplayTagNetIndexFirstBitSegment)
+	}
+	return "", uint16(v), nil
+}
+
+// ReadGameplayTagContainer decodes FGameplayTagContainer::NetSerialize (0x25b3130,
+// DefaultGameplayTags.ini NumBitsForContainerSize=6).
+func ReadGameplayTagContainer(r *BitReader, tagNetIndexBits int) (tags []string, netIndices []uint16, err error) {
+	isEmpty, err := r.ReadBit()
+	if err != nil {
+		return nil, nil, err
+	}
+	if isEmpty != 0 {
+		return nil, nil, nil
+	}
+	count, err := r.ReadBits(GameplayTagContainerSizeBits)
+	if err != nil {
+		return nil, nil, err
+	}
+	for i := uint64(0); i < count; i++ {
+		t, idx, err := ReadGameplayTag(r, tagNetIndexBits)
+		if err != nil {
+			return tags, netIndices, err
+		}
+		tags = append(tags, t)
+		netIndices = append(netIndices, idx)
+	}
+	return tags, netIndices, nil
+}
+
+// GameplayEventData holds decoded fields from FGameplayEventData (0x8e41890)
+// sent in ServerTryActivateAbilityWithEventData (FieldNetIndex=50), including
+// FSWGameplayEventData::NetSerialize (0x4553170) SessionUID from TargetData[0].
+type GameplayEventData struct {
+	EventTag          string
+	EventTagNetIndex  uint16
+	InstigatorGUID    uint64
+	TargetGUID        uint64
+	OptionalObjGUID   uint64
+	OptionalObj2GUID  uint64
+	InstigatorTags    []string
+	TargetTags        []string
+	TargetTagIndices  []uint16
+	EventMagnitude    float32
+	TargetDataUnique  uint8
+	TargetDataNum     uint8
+	TargetDataStruct  uint8
+	SessionUID        uint64
+}
+
+// ParseServerTryActivateAbilityWithEventData decodes all 4 parameters of
+// UAbilitySystemComponent::ServerTryActivateAbilityWithEventData (FieldNetIndex=50):
+// (FGameplayAbilitySpecHandle, bool InputPressed, FPredictionKey, FGameplayEventData).
+func ParseServerTryActivateAbilityWithEventData(paramPayload []byte, paramBits int, numGameplayTagNodes int) (handle int32, inputPressed bool, pk PredictionKey, ev GameplayEventData, err error) {
+	r := NewBitReader(paramPayload, paramBits)
+	// Param 0: FGameplayAbilitySpecHandle
+	if has, e := r.ReadBit(); e != nil {
+		return 0, false, PredictionKey{}, ev, e
+	} else if has != 0 {
+		h, e := r.ReadInt32()
+		if e != nil {
+			return 0, false, PredictionKey{}, ev, e
+		}
+		handle = h
+	}
+	// Param 1: bool InputPressed
+	if b, e := r.ReadBit(); e != nil {
+		return 0, false, PredictionKey{}, ev, e
+	} else {
+		inputPressed = b != 0
+	}
+	// Param 2: FPredictionKey
+	if has, e := r.ReadBit(); e != nil {
+		return 0, false, PredictionKey{}, ev, e
+	} else if has != 0 {
+		p, e := ReadPredictionKey(r)
+		if e != nil {
+			return 0, false, PredictionKey{}, ev, e
+		}
+		pk = p
+	}
+	if r.BitsLeft() <= 0 {
+		return handle, inputPressed, pk, ev, nil
+	}
+
+	tagBits := TagNetIndexBits(numGameplayTagNodes)
+
+	// Param 3: FGameplayEventData (0x8e415c0, 10 leaf fields in RPC RepLayout)
+	// [0] EventTag (FGameplayTag)
+	if has, e := r.ReadBit(); e != nil {
+		return handle, inputPressed, pk, ev, e
+	} else if has != 0 {
+		t, idx, e := ReadGameplayTag(r, tagBits)
+		if e != nil {
+			return handle, inputPressed, pk, ev, e
+		}
+		ev.EventTag = t
+		ev.EventTagNetIndex = idx
+	}
+	// [1] Instigator (AActor*)
+	if has, e := r.ReadBit(); e != nil {
+		return handle, inputPressed, pk, ev, e
+	} else if has != 0 {
+		g, e := r.ReadIntPacked64()
+		if e != nil {
+			return handle, inputPressed, pk, ev, e
+		}
+		ev.InstigatorGUID = g
+	}
+	// [2] Target (AActor*)
+	if has, e := r.ReadBit(); e != nil {
+		return handle, inputPressed, pk, ev, e
+	} else if has != 0 {
+		g, e := r.ReadIntPacked64()
+		if e != nil {
+			return handle, inputPressed, pk, ev, e
+		}
+		ev.TargetGUID = g
+	}
+	// [3] OptionalObject (UObject*)
+	if has, e := r.ReadBit(); e != nil {
+		return handle, inputPressed, pk, ev, e
+	} else if has != 0 {
+		g, e := r.ReadIntPacked64()
+		if e != nil {
+			return handle, inputPressed, pk, ev, e
+		}
+		ev.OptionalObjGUID = g
+	}
+	// [4] OptionalObject2 (UObject*)
+	if has, e := r.ReadBit(); e != nil {
+		return handle, inputPressed, pk, ev, e
+	} else if has != 0 {
+		g, e := r.ReadIntPacked64()
+		if e != nil {
+			return handle, inputPressed, pk, ev, e
+		}
+		ev.OptionalObj2GUID = g
+	}
+	// [5] ContextHandle (FGameplayEffectContextHandle)
+	if has, e := r.ReadBit(); e != nil {
+		return handle, inputPressed, pk, ev, e
+	} else if has != 0 {
+		bValid, e := r.ReadBit()
+		if e != nil {
+			return handle, inputPressed, pk, ev, e
+		}
+		if bValid != 0 {
+			// Non-empty GameplayEffectContext has variable subclass layout;
+			// stop cleanly after decoding the core header.
+			return handle, inputPressed, pk, ev, nil
+		}
+	}
+	// [6] InstigatorTags (FGameplayTagContainer)
+	if has, e := r.ReadBit(); e != nil {
+		return handle, inputPressed, pk, ev, e
+	} else if has != 0 {
+		tags, _, e := ReadGameplayTagContainer(r, tagBits)
+		if e != nil {
+			return handle, inputPressed, pk, ev, e
+		}
+		ev.InstigatorTags = tags
+	}
+	// [7] TargetTags (FGameplayTagContainer)
+	if has, e := r.ReadBit(); e != nil {
+		return handle, inputPressed, pk, ev, e
+	} else if has != 0 {
+		tags, indices, e := ReadGameplayTagContainer(r, tagBits)
+		if e != nil {
+			return handle, inputPressed, pk, ev, e
+		}
+		ev.TargetTags = tags
+		ev.TargetTagIndices = indices
+	}
+	// [8] EventMagnitude (float32)
+	if has, e := r.ReadBit(); e != nil {
+		return handle, inputPressed, pk, ev, e
+	} else if has != 0 {
+		u, e := r.ReadUint32()
+		if e != nil {
+			return handle, inputPressed, pk, ev, e
+		}
+		ev.EventMagnitude = math.Float32frombits(u)
+	}
+	// [9] TargetData (FGameplayAbilityTargetDataHandle::NetSerialize 0x3b3ed80)
+	if has, e := r.ReadBit(); e != nil {
+		return handle, inputPressed, pk, ev, e
+	} else if has != 0 {
+		uid, e := r.ReadUint8()
+		if e != nil {
+			return handle, inputPressed, pk, ev, e
+		}
+		ev.TargetDataUnique = uid
+		dataNum, e := r.ReadUint8()
+		if e != nil {
+			return handle, inputPressed, pk, ev, e
+		}
+		ev.TargetDataNum = dataNum
+		if dataNum >= 1 && r.BitsLeft() >= 72 {
+			sidx, e := r.ReadUint8()
+			if e != nil {
+				return handle, inputPressed, pk, ev, e
+			}
+			ev.TargetDataStruct = sidx
+			// FSWGameplayEventData::NetSerialize (0x4553170) writes uint64 SessionUID first.
+			sessUID, e := r.ReadUint64()
+			if e != nil {
+				return handle, inputPressed, pk, ev, e
+			}
+			ev.SessionUID = sessUID
+		}
+	}
+	return handle, inputPressed, pk, ev, nil
+}
+
+// ParseInventorySalvageItems decodes the RPC parameter payload of
+// UInventoryManagerComponent::Server_TrySalvageItems(TArray<FItemUID>) (FieldNetIndex=10).
+func ParseInventorySalvageItems(paramPayload []byte, paramBits int) ([]uint64, error) {
+	r := NewBitReader(paramPayload, paramBits)
+	has, err := r.ReadBit()
+	if err != nil || has == 0 {
+		return nil, err
+	}
+	n, err := r.ReadIntPacked()
+	if err != nil {
+		return nil, err
+	}
+	if n > 256 {
+		n = 256
+	}
+	out := make([]uint64, 0, n)
+	for i := uint32(0); i < n; i++ {
+		if r.BitsLeft() < 64 {
+			break
+		}
+		uid, err := r.ReadUint64()
+		if err != nil {
+			return out, err
+		}
+		out = append(out, uid)
+	}
+	return out, nil
 }
 
 // BuildNetGUIDExportBunch builds a standalone reliable ActorChannel bunch

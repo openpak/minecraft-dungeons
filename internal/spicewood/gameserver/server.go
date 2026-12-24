@@ -441,6 +441,8 @@ type cleanPeer struct {
 	heroASCGUID         uint64
 	heroInvGUID         uint64
 	heroMoveAttrGUID    uint64
+	inventory           []ue5.InventorySlotEntry
+	invRepKey           int32
 	initialSpawnPos     ue5.Vec3
 	spawnPos            ue5.Vec3
 	heroRot             ue5.Rotator

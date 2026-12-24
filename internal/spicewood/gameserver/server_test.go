@@ -666,3 +666,45 @@ func TestCleanRoomMultiplayerReplication(t *testing.T) {
 		t.Fatalf("alice missing from snapshot")
 	}
 }
+
+func TestToggleEquipAndSalvageInventory(t *testing.T) {
+	peer := &cleanPeer{
+		inventory: defaultHeroEquipment(1, 0),
+		invRepKey: 1,
+	}
+	// Equip Axe (1005) from MeleeWeapon bag -> swaps Sword (1001) to bag.
+	action, item, slot, changed := toggleEquipItemLocked(peer, 1005, "")
+	if !changed || action != "equip" || item != "SW.Item.Axe" || slot != "SW.ItemSlot.Equipment.MeleeWeapon" {
+		t.Fatalf("equip axe failed: action=%q item=%q slot=%q changed=%v", action, item, slot, changed)
+	}
+	if peer.invRepKey != 2 {
+		t.Fatalf("expected invRepKey=2, got %d", peer.invRepKey)
+	}
+	if got := peer.inventory[0].Items; len(got) != 1 || got[0].ItemData.SessionUID != 1005 || got[0].EquippedSlot != "SW.ItemSlot.Equipment.MeleeWeapon" {
+		t.Fatalf("expected Axe equipped in slot 0, got %+v", got)
+	}
+	if got := peer.inventory[4].Items; len(got) != 1 || got[0].ItemData.SessionUID != 1001 || got[0].EquippedSlot != "" {
+		t.Fatalf("expected Sword moved to melee bag, got %+v", got)
+	}
+
+	// Calling again on equipped Axe (1005) unequips it back to bag.
+	action, item, slot, changed = toggleEquipItemLocked(peer, 1005, "")
+	if !changed || action != "unequip" || item != "SW.Item.Axe" || slot != "SW.ItemSlot.Inventory.MeleeWeapon" {
+		t.Fatalf("unequip axe failed: action=%q item=%q slot=%q changed=%v", action, item, slot, changed)
+	}
+	if len(peer.inventory[0].Items) != 0 || len(peer.inventory[4].Items) != 2 {
+		t.Fatalf("unexpected melee slot/bag counts after unequip: eq=%d bag=%d", len(peer.inventory[0].Items), len(peer.inventory[4].Items))
+	}
+
+	// Salvaging 1005 (in bag) removes it, while 1002 (equipped Bow) is protected.
+	removed := salvageItemsLocked(peer, []uint64{1005, 1002})
+	if removed != 1 {
+		t.Fatalf("expected 1 item salvaged, got %d", removed)
+	}
+	if len(peer.inventory[1].Items) != 1 || peer.inventory[1].Items[0].ItemData.SessionUID != 1002 {
+		t.Fatalf("equipped Bow should not be salvaged: %+v", peer.inventory[1].Items)
+	}
+	if len(peer.inventory[4].Items) != 1 || peer.inventory[4].Items[0].ItemData.SessionUID != 1001 {
+		t.Fatalf("expected only Sword remaining in melee bag, got %+v", peer.inventory[4].Items)
+	}
+}

@@ -919,3 +919,68 @@ func TestRepWriterEnforcesAscendingHandles(t *testing.T) {
 	rw.WriteUint8(RepCharacterReplicatedMovementMode, MoveModeWalking)
 	rw.WriteRepMovement(RepActorReplicatedMovement, RepMovement{})
 }
+
+func TestParseServerTryActivateAbilityWithEventData(t *testing.T) {
+	w := NewBitWriter(512)
+	// Param 0: Handle = 14 (GA_ItemEquip)
+	w.WriteBit(1)
+	w.WriteInt32(14)
+	// Param 1: InputPressed = false
+	w.WriteBit(0)
+	// Param 2: PredictionKey = 3
+	w.WriteBit(1)
+	WritePredictionKey(w, PredictionKey{Current: 3})
+	// Param 3: FGameplayEventData (10 fields)
+	// [0] EventTag (FastReplication=1, 13-bit NetIndex = 412)
+	w.WriteBit(1)
+	w.WriteBit(1) // bUseFastReplication = 1
+	w.WriteBits(412, 13)
+	// [1] Instigator = heroGUID 8
+	w.WriteBit(1)
+	w.WriteIntPacked64(8)
+	// [2] Target = 0 (absent)
+	w.WriteBit(0)
+	// [3] OptionalObject = 0 (absent)
+	w.WriteBit(0)
+	// [4] OptionalObject2 = 0 (absent)
+	w.WriteBit(0)
+	// [5] ContextHandle = absent
+	w.WriteBit(0)
+	// [6] InstigatorTags = absent
+	w.WriteBit(0)
+	// [7] TargetTags (1 tag, FastReplication=0 FName for test)
+	w.WriteBit(1)
+	w.WriteGameplayTagContainer([]string{"SW.ItemSlot.Equipment.MeleeWeapon"})
+	// [8] EventMagnitude = absent
+	w.WriteBit(0)
+	// [9] TargetData (FGameplayAbilityTargetDataHandle: UniqueId=1, DataNum=1, StructIdx=2, SessionUID=1005)
+	w.WriteBit(1)
+	w.WriteUint8(1)
+	w.WriteUint8(1)
+	w.WriteUint8(2)
+	w.WriteUint64(1005)
+
+	handle, pressed, pk, ev, err := ParseServerTryActivateAbilityWithEventData(w.Bytes(), w.NumBits(), 5000)
+	if err != nil {
+		t.Fatalf("ParseServerTryActivateAbilityWithEventData error: %v", err)
+	}
+	if handle != 14 || pressed || pk.Current != 3 {
+		t.Fatalf("header mismatch: handle=%d pressed=%v pk=%+v", handle, pressed, pk)
+	}
+	if ev.EventTagNetIndex != 412 || ev.InstigatorGUID != 8 || len(ev.TargetTags) != 1 ||
+		ev.TargetTags[0] != "SW.ItemSlot.Equipment.MeleeWeapon" || ev.TargetDataNum != 1 || ev.SessionUID != 1005 {
+		t.Fatalf("event data mismatch: %+v", ev)
+	}
+}
+
+func TestParseInventorySalvageItems(t *testing.T) {
+	w := NewBitWriter(256)
+	w.WriteBit(1)
+	w.WriteIntPacked(2)
+	w.WriteUint64(1005)
+	w.WriteUint64(1006)
+	uids, err := ParseInventorySalvageItems(w.Bytes(), w.NumBits())
+	if err != nil || len(uids) != 2 || uids[0] != 1005 || uids[1] != 1006 {
+		t.Fatalf("ParseInventorySalvageItems mismatch: uids=%v err=%v", uids, err)
+	}
+}
