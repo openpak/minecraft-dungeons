@@ -156,11 +156,11 @@ func TestQuestRunnerReplicatesAll44QuestsAnd926Tasks(t *testing.T) {
 	if qEntries[8].QuestIdIndex != 8 || qEntries[8].State != ue5.QuestStateActive {
 		t.Fatalf("expected CA00 (index 8) Active, got %+v", qEntries[8])
 	}
-	if tEntries[211].TaskIdIndex != 211 || tEntries[211].State != ue5.QuestTaskStateActive {
-		t.Fatalf("expected CA00_Sequence01 (index 211) Active, got %+v", tEntries[211])
+	if tEntries[244].TaskIdIndex != 244 || tEntries[244].State != ue5.QuestTaskStateActive {
+		t.Fatalf("expected CA00_Sequence01 (post-order index 244) Active, got %+v", tEntries[244])
 	}
-	if tEntries[215].TaskIdIndex != 215 || tEntries[215].State != ue5.QuestTaskStateActive || tEntries[215].CompletedTaskCount != 2 {
-		t.Fatalf("expected CA00_K01 (index 215) Active with progress=2, got %+v", tEntries[215])
+	if tEntries[214].TaskIdIndex != 214 || tEntries[214].State != ue5.QuestTaskStateActive || tEntries[214].CompletedTaskCount != 2 {
+		t.Fatalf("expected CA00_K01 (post-order index 214) Active with progress=2, got %+v", tEntries[214])
 	}
 	// Verify the 926-task CustomDelta payload splits cleanly and fits well under
 	// UE 5.6 NetMaxConstructedPartialBunchSizeBytes (65536 bytes).

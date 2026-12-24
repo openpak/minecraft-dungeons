@@ -5,10 +5,10 @@ import (
 )
 
 type questDefinition struct {
-	ID            string // Retail DT_QuestLibraries.json id (e.g. "CA00", "CA01", "TOa1_S01_A")
-	LibraryIndex  uint8  // 0-based index across DT_QuestLibraries.json (44 quests: CA01=0, CA00=8, TOa1_S01_A=39)
-	RootTaskIndex uint16 // Root Sequence01 pre-order task index in DT_QuestLibraries.json (926 total nodes)
-	TaskIndex     uint16 // Primary UI-visible subgoal task index in DT_QuestLibraries.json
+	ID            string // Retail DT_QuestLibraries.json id (e.g. "CA00", "CA01", "CA02")
+	LibraryIndex  uint8  // 0-based index in QuestDataCache::QuestIds (+0x908, 44 quests: CA01=0, CA02=1, CA00=8)
+	RootTaskIndex uint16 // Post-order index of root Sequence01 node in QuestDataCache::TaskIds (+0x918, 926 nodes)
+	TaskIndex     uint16 // Post-order index of primary UI-visible subgoal task in QuestDataCache::TaskIds (+0x918)
 	Title         string
 	AreaTag       string
 	TargetKills   int
@@ -21,38 +21,38 @@ type questDefinition struct {
 }
 
 // worldQuests maps our authoritative progression chain to real Switch v1.2.2.0
-// DT_QuestLibraries.json quest IDs and verified pre-order node indices
-// (ForEachTaskRecursive 0x48a8660: 44 quests, 926 nodes) so BP_QuestRunner_C
-// passes BeginPlay/CheckTasksReplicated and displays authentic titles and
-// progress directly on the Switch HUD.
+// DT_QuestLibraries.json quest IDs and verified post-order TaskIds indices
+// (sub_48a4420 + sub_48a3040 + sub_48a2210: 44 quests, 926 nodes, children
+// appended before parent) with localized QuestTrackerLabels.csv entries so
+// BP_QuestRunner_C displays authentic titles and progress on the Switch HUD.
 var worldQuests = []questDefinition{
 	{
-		ID: "CA00", LibraryIndex: 8, RootTaskIndex: 211, TaskIndex: 215, Title: "Escape from Camp",
+		ID: "CA00", LibraryIndex: 8, RootTaskIndex: 244, TaskIndex: 214, Title: "Escape from Squid Coast",
 		AreaTag: "SW.Area.Camp", TargetKills: 3,
 		XPReward: 100, EmeraldReward: 50, SpringReward: 3, DropRare: true,
 	},
 	{
-		ID: "TOa1_S01_A", LibraryIndex: 39, RootTaskIndex: 899, TaskIndex: 901, Title: "The Merchant",
+		ID: "CA02", LibraryIndex: 1, RootTaskIndex: 49, TaskIndex: 28, Title: "The Silence in Little Howl",
 		AreaTag: "SW.Area.Camp", TargetChests: 1,
 		XPReward: 60, EmeraldReward: 35, SpringReward: 2,
 	},
 	{
-		ID: "CA01", LibraryIndex: 0, RootTaskIndex: 0, TaskIndex: 2, Title: "Plains A1: Core Quest",
+		ID: "CA01", LibraryIndex: 0, RootTaskIndex: 27, TaskIndex: 0, Title: "The Illagers from the Rift",
 		AreaTag: "SW.Area.Plains.A1", TargetKills: 4,
 		XPReward: 160, EmeraldReward: 85, SpringReward: 4, DropRare: true,
 	},
 	{
-		ID: "PLa2_S15_A", LibraryIndex: 32, RootTaskIndex: 732, TaskIndex: 736, Title: "Supply Raid",
+		ID: "PLa2_S15_A", LibraryIndex: 32, RootTaskIndex: 746, TaskIndex: 734, Title: "Recycling Your Monstrosity",
 		AreaTag: "SW.Area.Plains.A2", TargetKills: 4,
 		XPReward: 180, EmeraldReward: 100, SpringReward: 5, DropRare: true,
 	},
 	{
-		ID: "FOa1_S10_A", LibraryIndex: 24, RootTaskIndex: 526, TaskIndex: 527, Title: "The Cleric's Apprentice",
+		ID: "FOa1_S10_A", LibraryIndex: 24, RootTaskIndex: 534, TaskIndex: 526, Title: "The Cleric's Apprentice",
 		AreaTag: "SW.Area.Forest.A1", TargetBossTag: "SW.Mob.Monstrosity.Moss",
 		XPReward: 250, EmeraldReward: 150, SpringReward: 8, DropRare: true,
 	},
 	{
-		ID: "DEa1_S12_A", LibraryIndex: 25, RootTaskIndex: 535, TaskIndex: 536, Title: "Fortress Halls",
+		ID: "DEa1_S12_A", LibraryIndex: 25, RootTaskIndex: 565, TaskIndex: 535, Title: "Illager Intelligence",
 		AreaTag: "SW.Area.Desert.A1.FortHalls", TargetBossTag: "SW.Mob.SupremeEvoker",
 		XPReward: 350, EmeraldReward: 200, SpringReward: 10, DropRare: true,
 	},

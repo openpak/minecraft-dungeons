@@ -14,9 +14,10 @@ const (
 	// (strictly disjoint from per-player hero/inv GUIDs 4..260 and mob/chest/NPC GUIDs >= 4000).
 	guidQuestRunner uint64 = 3000
 
-	// Total quests and pre-order goal/task nodes in Switch v1.2.2.0
+	// Total quests and post-order goal/task nodes in Switch v1.2.2.0
 	// DT_QuestLibraries.json (verified from AQuestRunner::BeginPlay 0x5553774,
-	// CheckTasksReplicated 0x55545d0, and ForEachTaskRecursive 0x48a8660).
+	// CheckTasksReplicated 0x55545d0, and sub_48a4420/sub_48a2210 which append
+	// children first and then the parent node into QuestDataCache::TaskIds +0x918).
 	// Both ReplicatedQuests.Items.Num()==44 AND ReplicatedTasks.Items.Num()==926
 	// must be reached before AQuestRunner::OnAllReplicated (0x5557660) unlocks
 	// the live HUD quest tracker.
@@ -68,12 +69,15 @@ func (s *session) spawnQuestRunnerOnPeer(peer *cleanPeer) {
 		s.sendNetGUIDExports(peer, gsCh, exports)
 	}
 
+	// Do NOT include PlayerFocusedQuests inside the Open=1 bunch:
+	// OnRep_PlayerFocusedQuests (0x5557830) invokes FocusQuest (0x555ad00) and
+	// unconditionally sets bHasAppliedInitialFocus (+0x940 = 1) afterward. If it
+	// fires before ReplicatedQuests (44) and ReplicatedTasks (926) complete,
+	// FocusQuest aborts early because IsAllReplicated (+0x9c8) is still 0, yet
+	// +0x940 becomes 1 and permanently locks out FocusQuest on OnAllReplicated.
 	rw := ue5.NewRepWriter()
 	rw.WriteRole(ue5.RepActorRemoteRole, ue5.RoleSimulatedProxy)
 	rw.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
-	if len(focused) > 0 {
-		rw.WritePlayerFocusedQuests(ue5.RepQuestRunnerPlayerFocusedQuests, focused)
-	}
 	repData, repBits := rw.Finish()
 	s.sendBunch(peer, ue5.BuildActorOpenBunch(qrCh, openSeq, nil, ue5.NewActorParams{
 		ActorGUID:     guidQuestRunner,
@@ -212,7 +216,7 @@ func (s *session) buildQuestReplicationLocked() ([]ue5.QuestReplicationEntry, []
 	}
 
 	// Populate all 44 DT_QuestLibraries.json quests (0..43) and all 926
-	// pre-order goal/task nodes (0..925) so AQuestRunner::BeginPlay (0x5553774)
+	// post-order goal/task nodes (0..925) so AQuestRunner::BeginPlay (0x5553774)
 	// and CheckTasksReplicated (0x55545d0) both succeed and call OnAllReplicated
 	// (0x5557660) to populate the live Switch HUD quest tracker.
 	qEntries := make([]ue5.QuestReplicationEntry, totalQuestLibraryQuests)
