@@ -1,16 +1,20 @@
 package gameserver
 
 import (
+	"slices"
+
 	"github.com/openpak/minecraft-dungeons/internal/ue5"
 )
 
-// Static odd NetGUIDs for /Game/Spicewood/Quests/BP_QuestRunner (inherits
-// /Script/Dungeons.QuestRunner, verified in AssetRegistry.bin and main.elf 0x54609c0).
+// Static odd NetGUID for native /Script/Dungeons.QuestRunner CDO
+// (Default__QuestRunner under guidPkgDungeons; constructor 0x546ad70 sets
+// bReplicates|bAlwaysRelevant, BeginPlay 0x5553774 registers with
+// UQuestRunnerProxySubsystem and loads DT_QuestLibraries.json purely in C++
+// with guaranteed FClassNetCache GetMaxIndex()+1 == 15 and zero Blueprint fields).
 const (
-	guidPkgQuestRunner uint64 = 241
 	guidCDOQuestRunner uint64 = 243
 
-	// Dynamic even NetGUID for the shared session BP_QuestRunner_C actor
+	// Dynamic even NetGUID for the shared session AQuestRunner actor
 	// (strictly disjoint from per-player hero/inv GUIDs 4..260 and mob/chest/NPC GUIDs >= 4000).
 	guidQuestRunner uint64 = 3000
 
@@ -27,22 +31,18 @@ const (
 )
 
 func init() {
-	staticNetGUIDDefs[guidPkgQuestRunner] = ue5.NetGUIDExport{
-		GUID:      guidPkgQuestRunner,
-		OuterGUID: 0,
-		Path:      "/Game/Spicewood/Quests/BP_QuestRunner",
-	}
 	staticNetGUIDDefs[guidCDOQuestRunner] = ue5.NetGUIDExport{
 		GUID:      guidCDOQuestRunner,
-		OuterGUID: guidPkgQuestRunner,
-		Path:      "Default__BP_QuestRunner_C",
+		OuterGUID: guidPkgDungeons,
+		Path:      "Default__QuestRunner",
 	}
 }
 
-// spawnQuestRunnerOnPeer spawns the session's shared BP_QuestRunner_C actor
-// on peer and replicates ReplicatedQuests, ReplicatedTasks, and
-// PlayerFocusedQuests so UQuestRunnerProxySubsystem populates the live SWUI
-// quest tracker widget with real objectives from DT_QuestLibraries.json.
+// spawnQuestRunnerOnPeer spawns the session's shared native AQuestRunner actor
+// on peer and replicates ReplicatedQuests (including per-player
+// PlayerSpecificQuestData), ReplicatedTasks, and PlayerFocusedQuests so
+// UQuestRunnerProxySubsystem populates the live SWUI quest tracker widget with
+// real objectives from DT_QuestLibraries.json.
 func (s *session) spawnQuestRunnerOnPeer(peer *cleanPeer) {
 	s.mu.Lock()
 	if !peer.worldSpawned {
@@ -58,7 +58,7 @@ func (s *session) spawnQuestRunnerOnPeer(peer *cleanPeer) {
 		s.mu.Unlock()
 		return
 	}
-	exports := peer.collectExportsLocked(guidPkgQuestRunner, guidCDOQuestRunner)
+	exports := peer.collectExportsLocked(guidPkgDungeons, guidCDOQuestRunner)
 	qrCh := peer.allocActorChannelLocked(guidQuestRunner)
 	openSeq := peer.nextChSeqLocked(qrCh)
 	focused := s.collectFocusedQuestsLocked()
@@ -191,9 +191,18 @@ func (s *session) buildQuestReplicationLocked() ([]ue5.QuestReplicationEntry, []
 	killsByArea := map[string]int{}
 	chestsByArea := map[string]int{}
 	activeID := ""
+	// Collect connected peers' PlayerState NetGUIDs so every replicated quest
+	// carries matching FPlayerSpecificQuestData entries (0x54742cc -> 0x488c348).
+	// Without matching PlayerSpecificQuestData, sub_5557cc0/sub_5557df0 fail
+	// player-sync checks in OnAllReplicated and sub_4895fd0 marks the quest
+	// ineligible in GetQuestDetailsUiInfo (0x55610d0 -> 0x5560d70).
+	var playerStateGUIDs []uint64
 	for _, p := range s.peers {
 		if !p.worldSpawned {
 			continue
+		}
+		if p.playerStateGUID != 0 {
+			playerStateGUIDs = append(playerStateGUIDs, p.playerStateGUID)
 		}
 		for _, id := range p.completedQuests {
 			completed[id] = true
@@ -212,6 +221,21 @@ func (s *session) buildQuestReplicationLocked() ([]ue5.QuestReplicationEntry, []
 			activeID = p.activeQuestID
 		}
 	}
+	slices.Sort(playerStateGUIDs)
+
+	makePlayerStates := func(st uint8) []ue5.QuestPlayerStateEntry {
+		if len(playerStateGUIDs) == 0 {
+			return nil
+		}
+		out := make([]ue5.QuestPlayerStateEntry, len(playerStateGUIDs))
+		for i, g := range playerStateGUIDs {
+			out[i] = ue5.QuestPlayerStateEntry{
+				PlayerStateGUID: g,
+				State:           st,
+			}
+		}
+		return out
+	}
 
 	// Populate all 44 base DT_QuestLibraries.json quests (0..43) and all 926
 	// post-order goal/task nodes (0..925) so AQuestRunner::BeginPlay (0x5553774)
@@ -223,6 +247,7 @@ func (s *session) buildQuestReplicationLocked() ([]ue5.QuestReplicationEntry, []
 			ElementID:    int32(i + 1),
 			QuestIdIndex: uint8(i),
 			State:        ue5.QuestStateAvailable,
+			PlayerStates: makePlayerStates(ue5.QuestStateAvailable),
 		}
 	}
 	tEntries := make([]ue5.TaskReplicationEntry, totalQuestLibraryTasks)
@@ -259,6 +284,7 @@ func (s *session) buildQuestReplicationLocked() ([]ue5.QuestReplicationEntry, []
 		}
 		if int(q.LibraryIndex) < len(qEntries) {
 			qEntries[q.LibraryIndex].State = state
+			qEntries[q.LibraryIndex].PlayerStates = makePlayerStates(state)
 		}
 		if taskState != ue5.QuestTaskStateNotSet {
 			if int(q.RootTaskIndex) < len(tEntries) {

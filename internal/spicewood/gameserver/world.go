@@ -1096,7 +1096,7 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	s.mu.Lock()
 	worldAssetExports := peer.collectExportsLocked(
 		guidClassATRHealth,
-		guidPkgQuestRunner, guidCDOQuestRunner,
+		guidPkgDungeons, guidCDOQuestRunner,
 		guidPkgWoodenChest, guidCDOWoodenChest,
 		guidPkgFancyChest, guidCDOFancyChest,
 		guidPkgEndChest, guidCDOEndChest,

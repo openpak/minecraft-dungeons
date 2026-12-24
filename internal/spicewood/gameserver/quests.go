@@ -37,8 +37,8 @@ var worldQuests = []questDefinition{
 		XPReward: 60, EmeraldReward: 35, SpringReward: 2,
 	},
 	{
-		ID: "CA01", LibraryIndex: 0, RootTaskIndex: 27, TaskIndex: 0, Title: "The Illagers from the Rift",
-		AreaTag: "SW.Area.Plains.A1", TargetKills: 4,
+		ID: "CA01", LibraryIndex: 0, RootTaskIndex: 27, TaskIndex: 9, Title: "The Illagers from the Rift",
+		AreaTag: "SW.Area.Plains.A1", TargetKills: 5,
 		XPReward: 160, EmeraldReward: 85, SpringReward: 4, DropRare: true,
 	},
 	{

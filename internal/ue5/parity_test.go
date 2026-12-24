@@ -82,12 +82,36 @@ func TestGameplayCueParametersAndRPC(t *testing.T) {
 
 func TestQuestAndTaskReplicationPayloads(t *testing.T) {
 	qPayload, qBits := BuildQuestReplicationDeltaPayload(1, []QuestReplicationEntry{
-		{ElementID: 1, QuestIdIndex: 8, State: QuestStateActive},
+		{
+			ElementID: 1, QuestIdIndex: 8, State: QuestStateActive,
+			PlayerStates: []QuestPlayerStateEntry{{PlayerStateGUID: 4, State: QuestStateActive}},
+		},
 		{ElementID: 2, QuestIdIndex: 0, State: QuestStateAvailable},
 	})
-	// Header: 1 + 4*32 = 129 bits; per item: 32 (ElementID) + 17 = 49 bits -> 129 + 98 = 227 bits.
-	if qBits != 227 {
-		t.Fatalf("quest delta bits=%d want 227", qBits)
+	// Header: 1 + 4*32 = 129 bits;
+	// Item 1: 32 (ElementID) + 17 + 8 (IntPacked64(4)) + 3 (State) = 60 bits;
+	// Item 2: 32 (ElementID) + 17 = 49 bits -> 129 + 60 + 49 = 238 bits.
+	if qBits != 238 {
+		t.Fatalf("quest delta bits=%d want 238", qBits)
+	}
+	// Verify exact bit-level decode of PlayerSpecificQuestData (sub_488c348).
+	qr := NewBitReader(qPayload, qBits)
+	_, _ = qr.ReadBit() // Path B
+	_, _ = qr.ReadInt32()
+	_, _ = qr.ReadInt32()
+	_, _ = qr.ReadInt32()
+	numChanged, _ := qr.ReadInt32()
+	elem1, _ := qr.ReadInt32()
+	qIdx1, _ := qr.ReadBits(8)
+	qSt1, _ := qr.ReadBits(3)
+	_, _ = qr.ReadBits(2)
+	psCnt1, _ := qr.ReadBits(4)
+	psGUID1, err := qr.ReadIntPacked64()
+	psSt1, _ := qr.ReadBits(3)
+	if err != nil || numChanged != 2 || elem1 != 1 || qIdx1 != 8 || qSt1 != uint64(QuestStateActive) ||
+		psCnt1 != 1 || psGUID1 != 4 || psSt1 != uint64(QuestStateActive) {
+		t.Fatalf("unexpected quest delta item 1: num=%d elem=%d idx=%d st=%d psCnt=%d psGUID=%d psSt=%d err=%v",
+			numChanged, elem1, qIdx1, qSt1, psCnt1, psGUID1, psSt1, err)
 	}
 	b := BuildActorCustomDeltaBunch(9, 2, nil, FieldQuestRunnerReplicatedQuests, QuestRunnerMaxNetFieldIndex, qPayload, qBits)
 	blocks, err := ParseActorContentBlocks(b.Data, b.DataBits, false)

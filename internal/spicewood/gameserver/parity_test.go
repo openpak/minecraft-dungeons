@@ -142,6 +142,7 @@ func TestPhase5QuestRunnerNPCsGroundDropsProjectilesAndBossPhases(t *testing.T) 
 func TestQuestRunnerReplicatesAll44QuestsAnd926Tasks(t *testing.T) {
 	s, p1, _ := newTestPvESession(t)
 	s.mu.Lock()
+	p1.playerStateGUID = 4
 	p1.activeQuestID = "CA00"
 	p1.questKills = map[string]int{"SW.Area.Camp": 2}
 	qEntries, tEntries, _, _ := s.buildQuestReplicationLocked()
@@ -155,6 +156,9 @@ func TestQuestRunnerReplicatesAll44QuestsAnd926Tasks(t *testing.T) {
 	}
 	if qEntries[8].QuestIdIndex != 8 || qEntries[8].State != ue5.QuestStateActive {
 		t.Fatalf("expected CA00 (index 8) Active, got %+v", qEntries[8])
+	}
+	if len(qEntries[8].PlayerStates) != 2 || qEntries[8].PlayerStates[0].PlayerStateGUID != 4 || qEntries[8].PlayerStates[0].State != ue5.QuestStateActive || qEntries[8].PlayerStates[1].State != ue5.QuestStateActive {
+		t.Fatalf("expected CA00 PlayerSpecificQuestData for both co-op peers Active, got %+v", qEntries[8].PlayerStates)
 	}
 	if tEntries[244].TaskIdIndex != 244 || tEntries[244].State != ue5.QuestTaskStateActive {
 		t.Fatalf("expected CA00_Sequence01 (post-order index 244) Active, got %+v", tEntries[244])

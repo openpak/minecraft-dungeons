@@ -19,8 +19,8 @@ const (
 	RepLootActorTypeComponent uint32 = 17
 	// RepLootActorUnlocked = 18 is defined in actor.go.
 
-	// AQuestRunner (/Game/Spicewood/Quests/BP_QuestRunner -> /Script/Dungeons.QuestRunner,
-	// verified from 0x94f0218..0x94f0290 and 0x5559498).
+	// AQuestRunner (/Script/Dungeons.QuestRunner, Default__QuestRunner,
+	// verified from 0x94f0218..0x94f0290, 0x546ad70, and 0x5559498).
 	// Inherits AInfo -> AActor (10 NetFields 0..9, RepLayout handles 1..15).
 	// Own CPF_Net props: ReplicatedQuests (NetField 10, handle 16),
 	// ReplicatedTasks (NetField 11, handle 17), PlayerFocusedQuests (NetField 12, handle 18).
@@ -177,18 +177,30 @@ func BuildASCExecuteReliableGameplayCueBunch(chIndex, chSeq uint32, ascGUID uint
 	return BuildSubobjectFieldBunch(chIndex, chSeq, nil, ascGUID, RPCASCMulticastExecuteReliableGameplayCue, ASCMaxNetFieldIndex, pw.Bytes(), pw.NumBits())
 }
 
+// QuestPlayerStateEntry models one FPlayerSpecificQuestData element inside
+// FQuestReplicationItem::NetSerialize (0x54742cc -> sub_488c348):
+// PackageMap->SerializeObject(APlayerState) + 3-bit EQuestState.
+// Required for UQuest::IsPlayerSynced (0x4895fd0, 0x5557cc0, 0x5557df0) and
+// AQuestRunner::GetQuestDetailsUiInfo (0x55610d0 -> 0x5560d70) to treat the
+// local player as synchronized and eligible for quest progress.
+type QuestPlayerStateEntry struct {
+	PlayerStateGUID uint64 // APlayerState* NetGUID
+	State           uint8  // 3-bit EQuestState matching the quest's State
+}
+
 // QuestReplicationEntry models one FQuestReplicationItem inside
 // AQuestRunner::ReplicatedQuests (verified against 0x54742cc).
 type QuestReplicationEntry struct {
-	ElementID    int32 // FastArraySerializer ReplicationID (1-based)
-	QuestIdIndex uint8 // 8-bit index into QuestLibraries (e.g. CA00=8, CA01=0)
-	State        uint8 // 3-bit EQuestState (QuestStateActive=2, Completed=4, etc.)
+	ElementID    int32                   // FastArraySerializer ReplicationID (1-based)
+	QuestIdIndex uint8                   // 8-bit index into QuestLibraries (e.g. CA00=8, CA01=0)
+	State        uint8                   // 3-bit EQuestState (QuestStateActive=2, Completed=4, etc.)
+	PlayerStates []QuestPlayerStateEntry // Up to 15 per-player sync entries (sub_488c348)
 }
 
 // BuildQuestReplicationDeltaPayload encodes FQuestReplicationContainer::NetDeltaSerialize
-// (0x5474740 + FQuestReplicationItem::NetSerialize 0x54742cc) using FastArray Path B.
+// (0x5474740 + FQuestReplicationItem::NetSerialize 0x54742cc + sub_488c348) using FastArray Path B.
 func BuildQuestReplicationDeltaPayload(arrayRepKey int32, items []QuestReplicationEntry) ([]byte, int) {
-	w := NewBitWriter(128 + len(items)*64)
+	w := NewBitWriter(128 + len(items)*80)
 	w.WriteBit(0)                    // bSupportsFastArrayDeltaStructSerialization = 0 (Path B)
 	w.WriteInt32(arrayRepKey)        // ArrayReplicationKey
 	w.WriteInt32(-1)                 // BaseReplicationKey (-1 = full sync)
@@ -200,12 +212,22 @@ func BuildQuestReplicationDeltaPayload(arrayRepKey int32, items []QuestReplicati
 			elemID = int32(i + 1)
 		}
 		w.WriteInt32(elemID)
-		// FQuestReplicationItem::NetSerialize (0x54742cc): 17 bits when PlayerSpecificCount=0.
+		// FQuestReplicationItem::NetSerialize (0x54742cc): 17 bits + per-player entries.
 		w.WriteBits(uint64(it.QuestIdIndex), 8)
 		w.WriteBits(uint64(it.State&0x7), 3)
-		w.WriteBit(0)         // State bool flag 1
-		w.WriteBit(0)         // State bool flag 2
-		w.WriteBits(0, 4)     // PlayerSpecificQuestData count = 0
+		w.WriteBit(0) // State bool flag 1
+		w.WriteBit(0) // State bool flag 2
+		psCount := len(it.PlayerStates)
+		if psCount > 15 {
+			psCount = 15
+		}
+		w.WriteBits(uint64(psCount), 4)
+		for j := 0; j < psCount; j++ {
+			// FPlayerSpecificQuestData::NetSerialize (0x488c348):
+			// SerializeObject(APlayerState) + 3-bit EQuestState.
+			w.WriteIntPacked64(it.PlayerStates[j].PlayerStateGUID)
+			w.WriteBits(uint64(it.PlayerStates[j].State&0x7), 3)
+		}
 	}
 	return w.Bytes(), w.NumBits()
 }
