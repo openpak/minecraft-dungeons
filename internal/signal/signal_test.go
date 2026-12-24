@@ -236,10 +236,19 @@ func TestDisconnectOwnershipAndReconnect(t *testing.T) {
 	defer srv.Close()
 
 	first := dial(t, srv, "/ws/3333")
+	// Wait until the server registers first before closing it, avoiding a race
+	// where r.Live() is still 0 prior to upgrade registration.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && r.Live() != 1 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if r.Live() != 1 {
+		t.Fatalf("expected 1 live socket after dial, got %d", r.Live())
+	}
 	first.c.Close()
 
 	// Wait for disconnect cleanup.
-	deadline := time.Now().Add(3 * time.Second)
+	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) && r.Live() != 0 {
 		time.Sleep(15 * time.Millisecond)
 	}

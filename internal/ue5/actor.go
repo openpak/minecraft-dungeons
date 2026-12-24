@@ -1227,6 +1227,7 @@ type GameplayEventData struct {
 	TargetTags        []string
 	TargetTagIndices  []uint16
 	EventMagnitude    float32
+	TargetDataUnique  uint8
 	TargetDataNum     uint8
 	TargetDataStruct  uint8
 	SessionUID        uint64
@@ -1269,110 +1270,82 @@ func ParseServerTryActivateAbilityWithEventData(paramPayload []byte, paramBits i
 
 	tagBits := TagNetIndexBits(numGameplayTagNodes)
 
-	// Param 3: FGameplayEventData (0x8e415c0, 10 leaf fields in RPC RepLayout)
-	// [0] EventTag (FGameplayTag)
-	if has, e := r.ReadBit(); e != nil {
+	// Param 3: FGameplayEventData (0x8e41840, 10 flat sequential fields under
+	// a single top-level bHasData bit per UE 5.6 FRepLayout::SendPropertiesForRPC
+	// -> SerializeProperties_r 0x30e55a0; verified against live Switch v1.2.2.0
+	// GA_ItemEquip 311-bit capture).
+	hasEv, e := r.ReadBit()
+	if e != nil || hasEv == 0 {
 		return handle, inputPressed, pk, ev, e
-	} else if has != 0 {
-		t, idx, e := ReadGameplayTag(r, tagBits)
-		if e != nil {
-			return handle, inputPressed, pk, ev, e
-		}
+	}
+
+	// [0] EventTag (FGameplayTag)
+	if t, idx, e := ReadGameplayTag(r, tagBits); e != nil {
+		return handle, inputPressed, pk, ev, e
+	} else {
 		ev.EventTag = t
 		ev.EventTagNetIndex = idx
 	}
 	// [1] Instigator (AActor*)
-	if has, e := r.ReadBit(); e != nil {
+	if g, e := r.ReadIntPacked64(); e != nil {
 		return handle, inputPressed, pk, ev, e
-	} else if has != 0 {
-		g, e := r.ReadIntPacked64()
-		if e != nil {
-			return handle, inputPressed, pk, ev, e
-		}
+	} else {
 		ev.InstigatorGUID = g
 	}
 	// [2] Target (AActor*)
-	if has, e := r.ReadBit(); e != nil {
+	if g, e := r.ReadIntPacked64(); e != nil {
 		return handle, inputPressed, pk, ev, e
-	} else if has != 0 {
-		g, e := r.ReadIntPacked64()
-		if e != nil {
-			return handle, inputPressed, pk, ev, e
-		}
+	} else {
 		ev.TargetGUID = g
 	}
 	// [3] OptionalObject (UObject*)
-	if has, e := r.ReadBit(); e != nil {
+	if g, e := r.ReadIntPacked64(); e != nil {
 		return handle, inputPressed, pk, ev, e
-	} else if has != 0 {
-		g, e := r.ReadIntPacked64()
-		if e != nil {
-			return handle, inputPressed, pk, ev, e
-		}
+	} else {
 		ev.OptionalObjGUID = g
 	}
 	// [4] OptionalObject2 (UObject*)
-	if has, e := r.ReadBit(); e != nil {
+	if g, e := r.ReadIntPacked64(); e != nil {
 		return handle, inputPressed, pk, ev, e
-	} else if has != 0 {
-		g, e := r.ReadIntPacked64()
-		if e != nil {
-			return handle, inputPressed, pk, ev, e
-		}
+	} else {
 		ev.OptionalObj2GUID = g
 	}
 	// [5] ContextHandle (FGameplayEffectContextHandle)
-	if has, e := r.ReadBit(); e != nil {
+	if bValid, e := r.ReadBit(); e != nil {
 		return handle, inputPressed, pk, ev, e
-	} else if has != 0 {
-		bValid, e := r.ReadBit()
-		if e != nil {
-			return handle, inputPressed, pk, ev, e
-		}
-		if bValid != 0 {
-			// Non-empty GameplayEffectContext has variable subclass layout;
-			// stop cleanly after decoding the core header.
-			return handle, inputPressed, pk, ev, nil
-		}
+	} else if bValid != 0 {
+		// Non-empty GameplayEffectContext has variable subclass layout;
+		// stop cleanly after decoding the core header.
+		return handle, inputPressed, pk, ev, nil
 	}
 	// [6] InstigatorTags (FGameplayTagContainer)
-	if has, e := r.ReadBit(); e != nil {
+	if tags, _, e := ReadGameplayTagContainer(r, tagBits); e != nil {
 		return handle, inputPressed, pk, ev, e
-	} else if has != 0 {
-		tags, _, e := ReadGameplayTagContainer(r, tagBits)
-		if e != nil {
-			return handle, inputPressed, pk, ev, e
-		}
+	} else {
 		ev.InstigatorTags = tags
 	}
 	// [7] TargetTags (FGameplayTagContainer)
-	if has, e := r.ReadBit(); e != nil {
+	if tags, indices, e := ReadGameplayTagContainer(r, tagBits); e != nil {
 		return handle, inputPressed, pk, ev, e
-	} else if has != 0 {
-		tags, indices, e := ReadGameplayTagContainer(r, tagBits)
-		if e != nil {
-			return handle, inputPressed, pk, ev, e
-		}
+	} else {
 		ev.TargetTags = tags
 		ev.TargetTagIndices = indices
 	}
 	// [8] EventMagnitude (float32)
-	if has, e := r.ReadBit(); e != nil {
+	if u, e := r.ReadUint32(); e != nil {
 		return handle, inputPressed, pk, ev, e
-	} else if has != 0 {
-		u, e := r.ReadUint32()
+	} else {
+		ev.EventMagnitude = math.Float32frombits(u)
+	}
+	// [9] TargetData (FGameplayAbilityTargetDataHandle::NetSerialize 0x3b3ed20:
+	// uint8 UniqueId at 0x3b3ed70, uint8 DataNum at 0x3b3ed80, then per entry:
+	// uint8 StructIndex via 0x3b37130 + FSWGameplayEventData::NetSerialize 0x4553170).
+	if r.BitsLeft() >= 16 {
+		uid, e := r.ReadUint8()
 		if e != nil {
 			return handle, inputPressed, pk, ev, e
 		}
-		ev.EventMagnitude = math.Float32frombits(u)
-	}
-	// [9] TargetData (FGameplayAbilityTargetDataHandle::NetSerialize 0x3b3ed80 +
-	// FGameplayAbilityTargetDataScriptStructCache::NetSerialize 0x3b37130:
-	// uint8 DataNum directly with no UniqueId byte, followed per entry by
-	// uint8 StructIndex + FSWGameplayEventData::NetSerialize 0x4553170).
-	if has, e := r.ReadBit(); e != nil {
-		return handle, inputPressed, pk, ev, e
-	} else if has != 0 {
+		ev.TargetDataUnique = uid
 		dataNum, e := r.ReadUint8()
 		if e != nil {
 			return handle, inputPressed, pk, ev, e
