@@ -628,12 +628,23 @@ func TestCleanRoomMultiplayerReplication(t *testing.T) {
 		t.Fatalf("alice write ServerMovePacked: %v", err)
 	}
 
-	// Alice should receive ClientAckGoodMove on ch=7.
-	_, aBunches, err := ue5.ParseGamePacket(readUDP(t, cAlice))
-	if err != nil || len(aBunches) != 1 || aBunches[0].ChIndex != 7 {
-		t.Fatalf("alice expected ClientAckGoodMove on ch=7, got bunches=%+v err=%v", aBunches, err)
+	// Alice should receive ClientAckGoodMove on ch=7 (skip any trailing partial
+	// chunks of Bob's simulated proxy Hero+Inventory open bunch on ch=9).
+	var ackBunch *ue5.Bunch
+	for i := 0; i < 16; i++ {
+		_, aBunches, err := ue5.ParseGamePacket(readUDP(t, cAlice))
+		if err != nil || len(aBunches) != 1 {
+			t.Fatalf("alice read packet %d: bunches=%+v err=%v", i, aBunches, err)
+		}
+		if aBunches[0].ChIndex == 7 {
+			ackBunch = aBunches[0]
+			break
+		}
 	}
-	aBlks, err := ue5.ParseActorContentBlocks(aBunches[0].Data, aBunches[0].DataBits, false)
+	if ackBunch == nil {
+		t.Fatalf("alice did not receive ClientAckGoodMove on ch=7")
+	}
+	aBlks, err := ue5.ParseActorContentBlocks(ackBunch.Data, ackBunch.DataBits, false)
 	if err != nil || len(aBlks) != 1 {
 		t.Fatalf("alice ack content blocks: len=%d err=%v", len(aBlks), err)
 	}
@@ -643,9 +654,19 @@ func TestCleanRoomMultiplayerReplication(t *testing.T) {
 	}
 
 	// Bob should receive Alice's updated ReplicatedMovement on ch=9 (Alice's simulated proxy Hero).
-	_, bBunches, err := ue5.ParseGamePacket(readUDP(t, cBob))
-	if err != nil || len(bBunches) != 1 || bBunches[0].ChIndex != 9 || bBunches[0].Reliable {
-		t.Fatalf("bob expected unreliable ReplicatedMovement on ch=9, got bunches=%+v err=%v", bBunches, err)
+	var bobMoveBunch *ue5.Bunch
+	for i := 0; i < 16; i++ {
+		_, bBunches, err := ue5.ParseGamePacket(readUDP(t, cBob))
+		if err != nil || len(bBunches) != 1 {
+			t.Fatalf("bob read packet %d: bunches=%+v err=%v", i, bBunches, err)
+		}
+		if bBunches[0].ChIndex == 9 && !bBunches[0].Reliable {
+			bobMoveBunch = bBunches[0]
+			break
+		}
+	}
+	if bobMoveBunch == nil {
+		t.Fatalf("bob expected unreliable ReplicatedMovement on ch=9")
 	}
 
 	// Verify server snapshot updated Alice's live coordinates & MoveCount.
@@ -696,10 +717,10 @@ func TestToggleEquipAndSalvageInventory(t *testing.T) {
 		t.Fatalf("unexpected melee slot/bag counts after unequip: eq=%d bag=%d", len(peer.inventory[0].Items), len(peer.inventory[4].Items))
 	}
 
-	// Salvaging 1005 (in bag) removes it, while 1002 (equipped Bow) is protected.
-	removed := salvageItemsLocked(peer, []uint64{1005, 1002})
-	if removed != 1 {
-		t.Fatalf("expected 1 item salvaged, got %d", removed)
+	// Salvaging 1005 (in bag) removes it and awards Emeralds, while 1002 (equipped Bow) is protected.
+	removed, earned := salvageItemsLocked(peer, []uint64{1005, 1002})
+	if removed != 1 || earned <= 0 {
+		t.Fatalf("expected 1 item salvaged awarding emeralds, got removed=%d earned=%v", removed, earned)
 	}
 	if len(peer.inventory[1].Items) != 1 || peer.inventory[1].Items[0].ItemData.SessionUID != 1002 {
 		t.Fatalf("equipped Bow should not be salvaged: %+v", peer.inventory[1].Items)

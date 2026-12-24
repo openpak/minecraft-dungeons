@@ -145,18 +145,112 @@ const (
 	// GameplayTagContainer size bits from DefaultGameplayTags.ini: NumBitsForContainerSize=6.
 	GameplayTagContainerSizeBits = 6
 
-	// ATR_Movement (/Script/SpicewoodGAS.ATR_Movement, inherits USWAttributeSet -> UAttributeSet
-	// with 0 parent CPF_Net props; 18 FGameplayAttributeData fields sorted by offset 0x88..0x198,
-	// each expanding into 2 float32 handles: BaseValue, CurrentValue -> handles 1..36).
-	RepATRMovementSpeedBase        uint32 = 1
-	RepATRMovementSpeedMultBase    uint32 = 3
-	RepATRMovementFrictionBase     uint32 = 5
-	RepATRMovementFrictionMultBase uint32 = 7
-	RepATRMovementRotationBase     uint32 = 9
-	RepATRMovementRotationMultBase uint32 = 11
-	RepATRMovementGravityBase      uint32 = 13
-	RepATRGravityScaleBase         uint32 = 15
-	RepATRAirControlBase           uint32 = 17
+	// Verified 1-based FRepLayout RelativeHandle constants for /Script/SpicewoodGAS
+	// UATR_* AttributeSets (0 parent CPF_Net props; each FGameplayAttributeData
+	// expands into 2 float32 handles BaseValue/CurrentValue at base/base+1;
+	// scalar int32 fields occupy 1 handle). Extracted from Switch v1.2.2.0 main.elf.
+
+	// ATR_Health (0x921d248, 17 CPF_Net props -> handles 1..32).
+	RepATRHealthBase                     uint32 = 1
+	RepATRHealthMinBase                  uint32 = 3
+	RepATRHealthMaxBase                  uint32 = 5
+	RepATRHealthThresholdBase            uint32 = 7
+	RepATRReceiveHealingMultBase         uint32 = 9
+	RepATRApplyHealingMultBase           uint32 = 11
+	RepATRPassiveHealingPctBase          uint32 = 13
+	RepATRHealthPotionBaseCooldownBase   uint32 = 19
+	RepATRHealthPotionCooldownMultBase   uint32 = 21
+	RepATRHealthPotionHealingMultBase    uint32 = 25
+	RepATRHealthPotionChargesBase        uint32 = 27
+	RepATRHealthPotionChargesMaxBase     uint32 = 29
+	RepATRHealthPotionChargesCurrent     uint32 = 31 // int32 (off=0x178, 1 handle)
+	RepATRHealthPotionChargesMaxCurrent  uint32 = 32 // int32 (off=0x17c, 1 handle)
+
+	// ATR_Soul (0x9223830, 6 CPF_Net props -> handles 1..12).
+	RepATRSoulsBase                      uint32 = 1
+	RepATRSoulsMaxBase                   uint32 = 3
+	RepATRSoulsMinBase                   uint32 = 5
+	RepATRSoulsPassiveRegenBase          uint32 = 7
+	RepATRSoulGatheringBase              uint32 = 9
+	RepATRSoulChargeMagnitudeBase        uint32 = 11
+
+	// ATR_XP (0x92254e0, 9 CPF_Net props -> handles 1..18).
+	RepATRXPBase                         uint32 = 1
+	RepATRXPForNextLevelBase             uint32 = 3
+	RepATRLevelBase                      uint32 = 5
+	RepATRLevelMaxBase                   uint32 = 7
+	RepATREnchantmentPointsBase          uint32 = 9
+	RepATREnchantmentPointsCapBase       uint32 = 11
+	RepATREnchantmentPointsMaxBase       uint32 = 13
+	RepATREnchantmentPointsMinBase       uint32 = 15
+	RepATRXPYieldMultBase                uint32 = 17
+
+	// ATR_Currency (0x9219f88, 11 CPF_Net props -> handles 1..22).
+	RepATREmeraldsBase                   uint32 = 1
+	RepATREmeraldsMaxBase                uint32 = 3
+	RepATREmeraldsMinBase                uint32 = 5
+	RepATRMaxAdditionalEmeraldsBase      uint32 = 13
+	RepATRSpringStoneBase                uint32 = 17
+	RepATRSpringStoneMaxBase             uint32 = 19
+	RepATRSpringStoneMinBase             uint32 = 21
+
+	// ATR_RangedAttack (0x9221f70, 21 CPF_Net props -> handles 1..42).
+	RepATRRangedAttackSpeedBase          uint32 = 1
+	RepATRRangedVelocityMultBase         uint32 = 3
+	RepATRRangedAmmoCountBase            uint32 = 5
+	RepATRRangedAmmoCountMaxBase         uint32 = 7
+	RepATRRangedAmmoCountMinBase         uint32 = 9
+	RepATRRangedRechargeTimeBase         uint32 = 11
+	RepATRRangedRechargeDelayBase        uint32 = 13
+	RepATRRangedRechargeMultBase         uint32 = 15
+	RepATRRangedLowAmmoCountBase         uint32 = 17
+	RepATRRangedCurrentAmmoPctBase       uint32 = 19
+
+	// ATR_Movement (0x92202f0, 18 CPF_Net props -> handles 1..36).
+	RepATRMovementSpeedBase              uint32 = 1
+	RepATRMovementSpeedMultBase          uint32 = 3
+	RepATRMovementFrictionBase           uint32 = 5
+	RepATRMovementFrictionMultBase       uint32 = 7
+	RepATRMovementRotationBase           uint32 = 9
+	RepATRMovementRotationMultBase       uint32 = 11
+	RepATRMovementGravityBase            uint32 = 13
+	RepATRGravityScaleBase               uint32 = 15
+	RepATRAirControlBase                 uint32 = 17
+	RepATRRollCooldownBase               uint32 = 19
+	RepATRRollCooldownModBase            uint32 = 21
+	RepATRRollChargesBase                uint32 = 23
+	RepATRRollChargesMaxBase             uint32 = 25
+	RepATRRollChargesMinBase             uint32 = 27
+	RepATRMassBase                       uint32 = 29
+	RepATRInteractionRangeBase           uint32 = 31
+
+	// ATR_MeleeAttack (0x921ec30, 5 CPF_Net props -> handles 1..10).
+	RepATRMeleeAttackSpeedBase           uint32 = 1
+	RepATRMeleeAttackRangeBase           uint32 = 3
+	RepATRMeleeVerticalRangeBase         uint32 = 5
+
+	// ATR_ItemPower (0x921ddd8, 13 CPF_Net props -> handles 1..26).
+	RepATRItemPowerArmorBase             uint32 = 1
+	RepATRItemPowerArtifact0Base         uint32 = 7
+	RepATRItemPowerArtifact1Base         uint32 = 11
+	RepATRItemPowerArtifact2Base         uint32 = 15
+	RepATRItemPowerMeleeWeaponBase       uint32 = 19
+	RepATRItemPowerRangedWeaponBase      uint32 = 23
+
+	// ATR_Jump (0x921e1b0, 3 CPF_Net props -> handles 1..6).
+	RepATRJumpCoyoteTimeBase             uint32 = 1
+	RepATRJumpVerticalMultBase           uint32 = 3
+	RepATRJumpHorizontalMultBase         uint32 = 5
+
+	// ATR_Damage (0x921c0d0, 44 CPF_Net props -> handles 1..88).
+	RepATRBaseDamageMultBase             uint32 = 1
+	RepATRMeleeDamageMultBase            uint32 = 3
+	RepATRRangedDamageMultBase           uint32 = 11
+	RepATRArtifactDamageMultBase         uint32 = 15
+	RepATRCriticalHitMultBase            uint32 = 55
+
+	// ATR_Artifact (0x9218a98, 1 CPF_Net prop -> handles 1..2).
+	RepATRArtifactCooldownMultBase       uint32 = 1
 
 	// MinimalReplicationTagCountBits from DefaultGame.ini:99 (Switch v1.2.2.0).
 	MinimalReplicationTagCountBits = 10
@@ -1932,6 +2026,46 @@ func BuildSubobjectUpdateBunch(chIndex, chSeq uint32, exports []NetGUIDExport, s
 		WriteNetGUIDExports(w, exports)
 	}
 	WriteSubobjectContentBlock(w, true, subobjectGUID, true, repData, repBits)
+	return &Bunch{
+		Reliable:             true,
+		ChIndex:              chIndex,
+		HasPackageMapExports: hasExports,
+		ChSequence:           chSeq,
+		ChName:               "Actor",
+		Data:                 w.Bytes(),
+		DataBits:             w.NumBits(),
+	}
+}
+
+// DynamicSubobjectRep bundles one dynamic subobject's GUID, UClass GUID, and
+// RepLayout payload for multi-subobject ActorChannel bunches.
+type DynamicSubobjectRep struct {
+	GUID      uint64
+	ClassGUID uint64
+	Data      []byte
+	Bits      int
+}
+
+// BuildDynamicSubobjectsBunch creates or updates multiple dynamically spawned
+// subobjects (Outer = Channel Actor) in a single reliable bunch and optionally
+// appends a trailing stably-named subobject update block (e.g., registering all
+// UATR_* attribute sets in AbilitySystem.SpawnedAttributes).
+func BuildDynamicSubobjectsBunch(chIndex, chSeq uint32, exports []NetGUIDExport, subs []DynamicSubobjectRep, followGUID uint64, followData []byte, followBits int) *Bunch {
+	est := 256 + followBits
+	for _, s := range subs {
+		est += 96 + s.Bits
+	}
+	w := NewBitWriter(est)
+	hasExports := len(exports) > 0
+	if hasExports {
+		WriteNetGUIDExports(w, exports)
+	}
+	for _, s := range subs {
+		WriteDynamicSubobjectContentBlock(w, true, s.GUID, s.ClassGUID, true, 0, s.Data, s.Bits)
+	}
+	if followGUID != 0 && followBits > 0 {
+		WriteSubobjectContentBlock(w, true, followGUID, true, followData, followBits)
+	}
 	return &Bunch{
 		Reliable:             true,
 		ChIndex:              chIndex,

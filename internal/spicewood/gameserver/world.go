@@ -453,21 +453,26 @@ func toggleEquipItemLocked(peer *cleanPeer, sessionUID uint64, requestedSlot str
 	return "equip", itemTag, eqTag, true
 }
 
-// salvageItemsLocked removes any matching unequipped bag items by SessionUID.
-func salvageItemsLocked(peer *cleanPeer, uids []uint64) int {
+// salvageItemsLocked removes any matching unequipped bag items by SessionUID
+// and awards Emeralds proportional to each salvaged item's ItemPower.
+func salvageItemsLocked(peer *cleanPeer, uids []uint64) (removed int, emeraldsEarned float32) {
 	if len(uids) == 0 || len(peer.inventory) == 0 {
-		return 0
+		return 0, 0
 	}
 	want := make(map[uint64]bool, len(uids))
 	for _, u := range uids {
 		want[u] = true
 	}
-	removed := 0
 	for si := range peer.inventory {
 		kept := peer.inventory[si].Items[:0]
 		for _, it := range peer.inventory[si].Items {
 			if want[it.ItemData.SessionUID] && it.EquippedSlot == "" {
 				removed++
+				val := float32(15)
+				if it.ItemData.ItemPower > 10 {
+					val = it.ItemData.ItemPower * 1.5
+				}
+				emeraldsEarned += val
 				continue
 			}
 			kept = append(kept, it)
@@ -476,8 +481,12 @@ func salvageItemsLocked(peer *cleanPeer, uids []uint64) int {
 	}
 	if removed > 0 {
 		peer.invRepKey++
+		peer.heroEmeralds += emeraldsEarned
+		if peer.heroEmeralds > 999999 {
+			peer.heroEmeralds = 999999
+		}
 	}
-	return removed
+	return removed, emeraldsEarned
 }
 
 func (s *session) sendNetGUIDExports(peer *cleanPeer, ch uint32, exports []ue5.NetGUIDExport) {
@@ -509,10 +518,31 @@ func (s *session) sendInventorySync(peer *cleanPeer) {
 	}
 	slots := cloneInventorySlots(peer.inventory)
 	seq := peer.nextChSeqLocked(ch)
+	heroGUID := peer.heroGUID
+	var remotes []struct {
+		dst *cleanPeer
+		ch  uint32
+		seq uint32
+	}
+	for _, other := range s.peers {
+		if other == peer || !other.worldSpawned {
+			continue
+		}
+		if rch, rok := other.actorChByGUID[heroGUID]; rok {
+			remotes = append(remotes, struct {
+				dst *cleanPeer
+				ch  uint32
+				seq uint32
+			}{dst: other, ch: rch, seq: other.nextChSeqLocked(rch)})
+		}
+	}
 	s.mu.Unlock()
 
 	invDelta, invDeltaBits := ue5.BuildInventoryReplicatedItemsDeltaPayload(repKey, slots)
 	s.sendBunch(peer, ue5.BuildDynamicSubobjectFieldBunch(ch, seq, nil, invGUID, guidClassInventoryManager, ue5.FieldInventoryReplicatedItems, ue5.InventoryMaxNetFieldIndex, invDelta, invDeltaBits))
+	for _, r := range remotes {
+		s.sendBunch(r.dst, ue5.BuildDynamicSubobjectFieldBunch(r.ch, r.seq, nil, invGUID, guidClassInventoryManager, ue5.FieldInventoryReplicatedItems, ue5.InventoryMaxNetFieldIndex, invDelta, invDeltaBits))
+	}
 }
 
 // collectExportsLocked returns any static NetGUID exports from want (preserving
@@ -625,15 +655,35 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	s.nextSlot++
 	peer.slotIdx = slot
 	peer.playerID = int32(slot + 1)
-	peer.playerStateGUID = uint64(4 + slot*16)
-	peer.controllerGUID = uint64(6 + slot*16)
-	peer.heroGUID = uint64(8 + slot*16)
-	peer.heroInvGUID = uint64(10 + slot*16)
-	peer.heroMoveAttrGUID = uint64(12 + slot*16)
+	playerID := peer.playerID
+	loadedState := loadHeroStateFromChar(peer.loadedChar, playerID, slot)
+	baseEven := uint64(4 + slot*64)
+	peer.playerStateGUID = baseEven
+	peer.controllerGUID = baseEven + 2
+	peer.heroGUID = baseEven + 4
+	peer.heroInvGUID = baseEven + 6
+	peer.heroAttrGUIDs = allocHeroAttributeGUIDs(baseEven)
 	// Odd static NetGUID for BP_PlayerCharacter_C's stably-named default subobject
 	// "AbilitySystem" (USWAbilitySystemComponent, created in ADungeonsBaseCharacter 0x542a3a0).
 	// Offset >= 1001 keeps per-peer subobject GUIDs clear of staticNetGUIDDefs.
 	peer.heroASCGUID = uint64(1001 + slot*2)
+	peer.heroLevel = loadedState.Level
+	peer.heroXP = loadedState.XP
+	peer.heroEnchantPoints = loadedState.EnchantmentPoints
+	peer.heroMaxHealth = defaultHeroMaxHP + float32(loadedState.Level-1)*25
+	peer.heroHealth = peer.heroMaxHealth
+	peer.heroPotionMax = 1
+	peer.heroPotionCharges = 1
+	peer.heroMaxSouls = defaultHeroMaxSoul
+	peer.heroSouls = loadedState.Souls
+	peer.heroEmeralds = loadedState.Emeralds
+	peer.heroSpringStones = loadedState.SpringStones
+	peer.heroMaxArrows = defaultHeroMaxAmmo
+	peer.heroArrows = defaultHeroMaxAmmo
+	peer.nextItemUID = loadedState.NextItemUID
+	peer.activeAreaTag = loadedState.AreaTag
+	peer.activeQuestID = loadedState.ActiveQuestID
+	peer.completedQuests = append([]string(nil), loadedState.CompletedQuests...)
 	peer.initialSpawnPos = ue5.Vec3{
 		X: defaultOverworldSpawn.X + float64(slot)*150,
 		Y: defaultOverworldSpawn.Y,
@@ -704,7 +754,7 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 		guidDefAbility25, guidDefAbility26, guidDefAbility30, guidDefAbility65,
 	)
 
-	peer.inventory = defaultHeroEquipment(peer.playerID, slot)
+	peer.inventory = cloneInventorySlots(loadedState.Inventory)
 	peer.invRepKey = 1
 	initInv := cloneInventorySlots(peer.inventory)
 
@@ -713,7 +763,6 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	heroGUID := peer.heroGUID
 	heroASCGUID := peer.heroASCGUID
 	heroInvGUID := peer.heroInvGUID
-	playerID := peer.playerID
 	uid := peer.primaryUserID
 	name := peer.displayName
 	pos := peer.spawnPos
@@ -835,9 +884,6 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	// Build & send 7: Bind BP_AlexCharacter_C.AbilitySystem subobject OwnerActor &
 	// AvatarActor and seed SW.State.Life.Alive so BeginPlay / IsAllowedToPerformAction
 	// see the Hero as alive immediately on spawn.
-	// Do NOT overwrite SpawnedAttributes: ADungeonsBaseCharacter creates its own
-	// client attribute sets (ATR_Health, ATR_Movement, etc.) and replacing
-	// SpawnedAttributes wipes ATR_Health (black HUD heart).
 	ascExports := []ue5.NetGUIDExport{{
 		GUID:      heroASCGUID,
 		OuterGUID: heroGUID,
@@ -850,6 +896,13 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	ascInit.WriteBool(ue5.RepASCHasSpawned, true)
 	ascData, ascBits := ascInit.Finish()
 	s.sendBunch(peer, ue5.BuildSubobjectUpdateBunch(heroCh, allocSeq(heroCh), ascExports, heroASCGUID, ascData, ascBits))
+
+	// Build & send 7b: Replicate all 16 core UATR_* dynamic AttributeSet
+	// subobjects onto BP_AlexCharacter_C and bind them into
+	// AbilitySystem.SpawnedAttributes (RepASCSpawnedAttributes=15) so Health,
+	// Souls, XP/Level, Emeralds/SpringStones, Arrows, Movement, and ItemPower
+	// are live and server-authoritative.
+	s.sendInitialHeroAttributes(peer)
 
 	// Build & send 8: Export GameplayAbility CDO NetGUIDs in standalone
 	// non-partial export bunches (UChannel::ReceivedNextBunch 0x2b17270 discards
@@ -897,12 +950,19 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	}
 }
 
-// replicateRemotePlayer spawns src's BasePlayerState and BP_PlayerCharacter_C
-// as RoleSimulatedProxy actors on dst.
+// replicateRemotePlayer spawns src's BasePlayerState and BP_AlexCharacter_C
+// (including UInventoryManagerComponent + equipped ReplicatedItems so remote
+// party members see live 3D weapons and armor) as RoleSimulatedProxy actors on dst.
 func (s *session) replicateRemotePlayer(dst, src *cleanPeer) {
 	s.mu.Lock()
 	psGUID := src.playerStateGUID
 	heroGUID := src.heroGUID
+	heroInvGUID := src.heroInvGUID
+	invRepKey := src.invRepKey
+	if invRepKey <= 0 {
+		invRepKey = 1
+	}
+	srcInv := cloneInventorySlots(src.inventory)
 	playerID := src.playerID
 	uid := src.primaryUserID
 	name := src.displayName
@@ -920,7 +980,7 @@ func (s *session) replicateRemotePlayer(dst, src *cleanPeer) {
 
 	heroCh := dst.allocActorChannelLocked(heroGUID)
 	heroSeq := dst.nextChSeqLocked(heroCh)
-	heroExports := dst.collectExportsLocked(guidPkgHeroBP, guidCDOHeroBP)
+	heroExports := dst.collectExportsLocked(guidPkgHeroBP, guidCDOHeroBP, guidPkgInventorySystem, guidClassInventoryManager)
 	s.mu.Unlock()
 
 	psRep := ue5.NewRepWriter()
@@ -938,6 +998,10 @@ func (s *session) replicateRemotePlayer(dst, src *cleanPeer) {
 		LevelGUID:     0,
 	}, psData, psBits))
 
+	if len(heroExports) > 0 {
+		s.sendNetGUIDExports(dst, psCh, heroExports)
+	}
+
 	heroRep := ue5.NewRepWriter()
 	heroRep.WriteBool(ue5.RepActorReplicateMovement, true)
 	heroRep.WriteRole(ue5.RepActorRemoteRole, ue5.RoleSimulatedProxy)
@@ -952,7 +1016,26 @@ func (s *session) replicateRemotePlayer(dst, src *cleanPeer) {
 	heroRep.WriteEnumBits(ue5.RepPlayerLoadedType, ue5.PlayerLoadedHot, 2)
 	heroData, heroBits := heroRep.Finish()
 	heroTail, heroTailBits := ue5.BuildDungeonsCharacterChannelOpenTail(tagPlayerDefinition)
-	s.sendBunch(dst, ue5.BuildActorOpenBunch(heroCh, heroSeq, heroExports, ue5.NewActorParams{
+
+	if heroInvGUID != 0 && len(srcInv) > 0 {
+		invRep := ue5.NewRepWriter()
+		invRep.WriteBool(ue5.RepComponentIsActive, true)
+		invRep.WriteBool(ue5.RepComponentReplicates, true)
+		invRepData, invRepBits := invRep.Finish()
+		invDelta, invDeltaBits := ue5.BuildInventoryReplicatedItemsDeltaPayload(invRepKey, srcInv)
+		s.sendBunch(dst, ue5.BuildActorOpenWithDynamicSubobjectDeltaBunch(heroCh, heroSeq, nil, ue5.NewActorParams{
+			ActorGUID:           heroGUID,
+			ArchetypeGUID:       guidCDOHeroBP,
+			LevelGUID:           0,
+			HasLocation:         true,
+			Location:            pos,
+			ChannelOpenTail:     heroTail,
+			ChannelOpenTailBits: heroTailBits,
+		}, heroData, heroBits, heroInvGUID, guidClassInventoryManager, invRepData, invRepBits, ue5.FieldInventoryReplicatedItems, ue5.InventoryMaxNetFieldIndex, invDelta, invDeltaBits))
+		return
+	}
+
+	s.sendBunch(dst, ue5.BuildActorOpenBunch(heroCh, heroSeq, nil, ue5.NewActorParams{
 		ActorGUID:           heroGUID,
 		ArchetypeGUID:       guidCDOHeroBP,
 		LevelGUID:           0,
@@ -1003,8 +1086,18 @@ func (s *session) runWorldTicker() {
 					continue
 				}
 				gsSeq := p.nextChSeqLocked(gsCh)
+				hpChg, soulChg, arrowChg := tickHeroRegenLocked(p, now)
 				s.mu.Unlock()
 				s.sendBunch(p, ue5.BuildActorUpdateBunch(gsCh, gsSeq, nil, repData, repBits))
+				if hpChg {
+					s.syncHeroHealth(p)
+				}
+				if soulChg {
+					s.syncHeroSouls(p)
+				}
+				if arrowChg {
+					s.syncHeroArrows(p)
+				}
 			}
 		}
 	}
@@ -1163,8 +1256,14 @@ func (s *session) pulseInputUnlock(peer *cleanPeer) {
 		peer.invRepKey++
 		s.mu.Unlock()
 		s.sendInventorySync(peer)
+		s.syncHeroHealth(peer)
+		s.syncHeroSouls(peer)
+		s.syncHeroXP(peer)
+		s.syncHeroCurrency(peer)
+		s.syncHeroArrows(peer)
+		s.syncHeroItemPower(peer)
 
-		s.broker.log.Info("spicewood post-transition input unlock + inventory/abilities re-sync completed",
+		s.broker.log.Info("spicewood post-transition input unlock + inventory/abilities/attributes re-sync completed",
 			"party", s.partyID, "user", uid, "heroCh", ch, "ascGUID", ascGUID, "invGUID", invGUID)
 	})
 }
@@ -1422,17 +1521,19 @@ func (s *session) handleHeroSubobjectRPC(peer *cleanPeer, blk ue5.ActorContentBl
 				return
 			}
 			s.mu.Lock()
-			removed := salvageItemsLocked(peer, uids)
+			removed, earned := salvageItemsLocked(peer, uids)
 			s.mu.Unlock()
 			if len(uids) == 0 {
 				s.broker.log.Debug("spicewood inventory rpc Server_TrySalvageItems (empty)",
 					"party", s.partyID)
 			} else {
 				s.broker.log.Info("spicewood inventory rpc Server_TrySalvageItems",
-					"party", s.partyID, "requested", len(uids), "removed", removed)
+					"party", s.partyID, "requested", len(uids), "removed", removed, "emeraldsEarned", earned)
 			}
 			if removed > 0 {
 				s.sendInventorySync(peer)
+				s.syncHeroCurrency(peer)
+				s.saveHeroStateAsync(peer)
 			}
 		default:
 			if s.allowHeroDiagLog(peer) {
@@ -1471,6 +1572,14 @@ func (s *session) handleHeroSubobjectRPC(peer *cleanPeer, blk ue5.ActorContentBl
 				s.mu.Unlock()
 				s.sendBunch(peer, ue5.BuildASCClientActivateAbilitySucceedBunch(heroCh, seq, ascGUID, handle, pk))
 			}
+			switch handle {
+			case abilityHandleHealthPotion:
+				s.handleHealthPotionAbility(peer)
+			case abilityHandleArtifact1, abilityHandleArtifact2, abilityHandleArtifact3:
+				s.handleArtifactAbility(peer, handle)
+			case abilityHandleRangedAttack:
+				s.handleRangedAttackAbility(peer)
+			}
 		case ue5.RPCASCServerTryActivateAbilityWithData:
 			s.mu.Lock()
 			numTagNodes := peer.numGameplayTagNodes
@@ -1492,6 +1601,14 @@ func (s *session) handleHeroSubobjectRPC(peer *cleanPeer, blk ue5.ActorContentBl
 				s.mu.Unlock()
 				s.sendBunch(peer, ue5.BuildASCClientActivateAbilitySucceedBunch(heroCh, seq, ascGUID, handle, pk))
 			}
+			switch handle {
+			case abilityHandleHealthPotion:
+				s.handleHealthPotionAbility(peer)
+			case abilityHandleArtifact1, abilityHandleArtifact2, abilityHandleArtifact3:
+				s.handleArtifactAbility(peer, handle)
+			case abilityHandleRangedAttack:
+				s.handleRangedAttackAbility(peer)
+			}
 			if handle == abilityHandleItemEquip {
 				if ev.SessionUID == 0 {
 					s.broker.log.Info("spicewood GA_ItemEquip missing SessionUID",
@@ -1510,8 +1627,18 @@ func (s *session) handleHeroSubobjectRPC(peer *cleanPeer, blk ue5.ActorContentBl
 						"action", action, "item", itemTag, "slot", targetSlot, "changed", changed)
 					if changed {
 						s.sendInventorySync(peer)
+						s.syncHeroItemPower(peer)
+						s.saveHeroStateAsync(peer)
 					}
 				}
+			}
+			switch handle {
+			case abilityHandleHealthPotion:
+				s.handleHealthPotionAbility(peer)
+			case abilityHandleArtifact1, abilityHandleArtifact2, abilityHandleArtifact3:
+				s.handleArtifactAbility(peer, handle)
+			case abilityHandleRangedAttack:
+				s.handleRangedAttackAbility(peer)
 			}
 			// End instant server-completed inventory abilities so the owning client
 			// clears IsActive() and can immediately re-trigger Equip/Unequip/Favourite/Seen.

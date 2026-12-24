@@ -92,6 +92,9 @@ type Config struct {
 	PartyLookup func(partyID string) *spicewood.Party
 	// CharacterLookup resolves a player's cloud character during Login.
 	CharacterLookup func(ctx context.Context, characterID string) (*spicewood.Character, error)
+	// CharacterDataSave persists updated character_data JSON (inventory, currencies,
+	// XP/level, quest progress) across sessions.
+	CharacterDataSave func(ctx context.Context, characterID string, data []byte) error
 	// Observer receives decoded UE 5.6 packet metadata (optional).
 	Observer func(PacketObservation)
 	// OnSessionReleased is called whenever a party's UDP session is closed or
@@ -428,6 +431,7 @@ type cleanPeer struct {
 	partyUserID         string
 	displayName         string
 	activeCharacter     string
+	loadedChar          *spicewood.Character
 	platform            string
 	numGameplayTagNodes int
 	odtCheck            string
@@ -440,9 +444,29 @@ type cleanPeer struct {
 	heroGUID            uint64
 	heroASCGUID         uint64
 	heroInvGUID         uint64
-	heroMoveAttrGUID    uint64
+	heroAttrGUIDs       heroAttributeGUIDs
 	inventory           []ue5.InventorySlotEntry
 	invRepKey           int32
+	nextItemUID         uint64
+	heroLevel           int32
+	heroXP              float32
+	heroEnchantPoints   float32
+	heroHealth          float32
+	heroMaxHealth       float32
+	heroPotionCharges   int32
+	heroPotionMax       int32
+	heroPotionReadyAt   time.Time
+	heroSouls           float32
+	heroMaxSouls        float32
+	heroEmeralds        float32
+	heroSpringStones    float32
+	heroArrows          float32
+	heroMaxArrows       float32
+	heroDowned          bool
+	heroDownedAt        time.Time
+	activeAreaTag       string
+	activeQuestID       string
+	completedQuests     []string
 	initialSpawnPos     ue5.Vec3
 	spawnPos            ue5.Vec3
 	heroRot             ue5.Rotator
@@ -798,15 +822,19 @@ func (s *session) handleControlMessage(peer *cleanPeer, msg *ue5.DecodedControlM
 			s.sendControl(peer, data, bits, false)
 			return
 		}
+		var loadedChar *spicewood.Character
 		if s.broker.cfg.CharacterLookup != nil && opts.ActiveCharacter != "" {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			_, _ = s.broker.cfg.CharacterLookup(ctx, opts.ActiveCharacter)
+			if ch, err := s.broker.cfg.CharacterLookup(ctx, opts.ActiveCharacter); err == nil {
+				loadedChar = ch
+			}
 			cancel()
 		}
 		s.mu.Lock()
 		peer.primaryUserID = opts.PrimaryUserID
 		peer.partyUserID = opts.PartyUserID
 		peer.activeCharacter = opts.ActiveCharacter
+		peer.loadedChar = loadedChar
 		peer.platform = opts.Platform
 		peer.numGameplayTagNodes = opts.NumGameplayTagNodes
 		peer.odtCheck = opts.ODTCheck

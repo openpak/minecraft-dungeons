@@ -383,6 +383,42 @@ func (s *Store) UpdateLoadout(ctx context.Context, accountID, charID string, loa
 	return s.GetCharacter(ctx, accountID, charID)
 }
 
+// SaveCharacterData updates the JSONB character_data column for charID
+// (used by the clean-room game server to persist inventory, currencies,
+// XP/level, and quest progress across sessions).
+func (s *Store) SaveCharacterData(ctx context.Context, charID string, data json.RawMessage) error {
+	if charID == "" {
+		return ErrNotFound
+	}
+	if len(data) == 0 {
+		data = json.RawMessage(`{}`)
+	}
+	now := time.Now().UTC()
+	if s.pool == nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		c, ok := s.chars[charID]
+		if !ok {
+			return ErrNotFound
+		}
+		c.CharacterData = append(json.RawMessage(nil), data...)
+		c.UpdatedAt = now
+		return nil
+	}
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE spicewood.characters
+		SET character_data = $1, updated_at = $2
+		WHERE id = $3
+	`, []byte(data), now, charID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // SetPrimaryCharacter marks charID as the primary character for accountID.
 func (s *Store) SetPrimaryCharacter(ctx context.Context, accountID, charID string) (*Character, error) {
 	if s.pool == nil {

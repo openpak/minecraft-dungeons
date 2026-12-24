@@ -190,6 +190,9 @@ func buildSpicewood(ctx context.Context, log *slog.Logger) (*spicewood.Handler, 
 			CharacterLookup: func(cctx context.Context, charID string) (*spicewood.Character, error) {
 				return store.GetCharacter(cctx, "", charID)
 			},
+			CharacterDataSave: func(cctx context.Context, charID string, data []byte) error {
+				return store.SaveCharacterData(cctx, charID, json.RawMessage(data))
+			},
 			Observer:          obs,
 			OnSessionReleased: pm.ClearGameSession,
 		})
