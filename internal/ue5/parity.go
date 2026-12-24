@@ -246,10 +246,11 @@ func BuildTaskReplicationDeltaPayload(arrayRepKey int32, items []TaskReplication
 }
 
 // FocusedQuestEntry models one FFocusedQuestData element in
-// AQuestRunner::PlayerFocusedQuests (verified at 0x94ed050: PlayerState + QuestId).
+// AQuestRunner::PlayerFocusedQuests (verified at 0x94ecfc8..0x94ed050:
+// WeakObjectPtr<APlayerState> PlayerState + FString QuestId, EPropertyGenFlags=0x15).
 type FocusedQuestEntry struct {
 	PlayerStateGUID uint64 // APlayerState* NetGUID
-	QuestID         string // FName QuestId (e.g. "CA00", "CA01")
+	QuestID         string // FString QuestId (e.g. "CA00", "CA01")
 }
 
 // WritePlayerFocusedQuests writes AQuestRunner::PlayerFocusedQuests (handle 18,
@@ -263,7 +264,7 @@ func (rw *RepWriter) WritePlayerFocusedQuests(handle uint32, entries []FocusedQu
 		rw.w.WriteIntPacked(base + 1)
 		rw.w.WriteIntPacked64(e.PlayerStateGUID)
 		rw.w.WriteIntPacked(base + 2)
-		rw.w.WriteFName(e.QuestID)
+		rw.w.WriteFString(e.QuestID)
 	}
 	rw.w.WriteIntPacked(0)
 }

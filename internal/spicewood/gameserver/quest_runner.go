@@ -97,6 +97,15 @@ func (s *session) spawnQuestRunnerOnPeer(peer *cleanPeer) {
 		tPayload, tBits := ue5.BuildTaskReplicationDeltaPayload(tRepKey, tEntries)
 		s.sendBunch(peer, ue5.BuildActorCustomDeltaBunch(qrCh, tSeq, nil, ue5.FieldQuestRunnerReplicatedTasks, ue5.QuestRunnerMaxNetFieldIndex, tPayload, tBits))
 	}
+	if len(focused) > 0 {
+		s.mu.Lock()
+		fSeq := peer.nextChSeqLocked(qrCh)
+		s.mu.Unlock()
+		fw := ue5.NewRepWriter()
+		fw.WritePlayerFocusedQuests(ue5.RepQuestRunnerPlayerFocusedQuests, focused)
+		fData, fBits := fw.Finish()
+		s.sendBunch(peer, ue5.BuildActorUpdateBunch(qrCh, fSeq, nil, fData, fBits))
+	}
 }
 
 // syncQuestRunnerToPeer pushes updated ReplicatedQuests, ReplicatedTasks, and

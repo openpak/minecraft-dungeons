@@ -116,4 +116,17 @@ func TestQuestAndTaskReplicationPayloads(t *testing.T) {
 	if len(data) == 0 || bits == 0 {
 		t.Fatalf("empty focused quests RepLayout")
 	}
+	// Verify FFocusedQuestData encodes QuestId as FString (0x94ed008 EPropertyGenFlags=0x15).
+	fr := NewBitReader(data, bits)
+	_, _ = fr.ReadBit() // bDoChecksum
+	h, _ := fr.ReadIntPacked()
+	arrLen, _ := fr.ReadUint16()
+	sub1, _ := fr.ReadIntPacked()
+	psGUID, _ := fr.ReadIntPacked64()
+	sub2, _ := fr.ReadIntPacked()
+	qid, err := fr.ReadFString()
+	if err != nil || h != RepQuestRunnerPlayerFocusedQuests || arrLen != 1 || sub1 != 1 || psGUID != 4 || sub2 != 2 || qid != "CA00" {
+		t.Fatalf("unexpected focused quest decode: h=%d len=%d sub1=%d ps=%d sub2=%d qid=%q err=%v",
+			h, arrLen, sub1, psGUID, sub2, qid, err)
+	}
 }

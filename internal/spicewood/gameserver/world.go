@@ -606,6 +606,9 @@ func (s *session) sendNetGUIDExports(peer *cleanPeer, ch uint32, exports []ue5.N
 		s.mu.Unlock()
 		s.sendBunch(peer, ue5.BuildNetGUIDExportBunch(ch, seq, exports[i:end]))
 		i = end
+		if i < len(exports) {
+			time.Sleep(2 * time.Millisecond)
+		}
 	}
 }
 
@@ -697,7 +700,10 @@ func (s *session) sendBunch(peer *cleanPeer, b *ue5.Bunch) {
 		peer.chOutSeq[b.ChIndex] = (b.ChSequence + uint32(len(parts))) % ue5.MaxChSequence
 		s.mu.Unlock()
 	}
-	for _, part := range parts {
+	for idx, part := range parts {
+		if idx > 0 {
+			time.Sleep(2 * time.Millisecond)
+		}
 		s.mu.Lock()
 		peer.outSeq = (peer.outSeq + 1) & ue5.PacketSeqMask
 		seq := peer.outSeq

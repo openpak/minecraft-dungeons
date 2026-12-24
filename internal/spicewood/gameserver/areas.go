@@ -301,12 +301,15 @@ func (s *session) replicateAreaEntitiesToPeer(peer *cleanPeer, areaTag string) {
 	s.mu.Unlock()
 	for _, m := range mobs {
 		s.replicateMobToPeer(peer, m)
+		time.Sleep(3 * time.Millisecond)
 	}
 	for _, c := range chests {
 		s.replicateChestToPeer(peer, c)
+		time.Sleep(3 * time.Millisecond)
 	}
 	for _, n := range npcs {
 		s.replicateNPCToPeer(peer, n)
+		time.Sleep(3 * time.Millisecond)
 	}
 }
 

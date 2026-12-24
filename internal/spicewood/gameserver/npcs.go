@@ -93,7 +93,7 @@ func (s *session) initWorldNPCsLocked() {
 	s.addNPCLocked("CampEnchantsmith", "SW.NPC.Enchantsmith.Town", guidPkgNPCEnchantsmith, guidCDONPCEnchantsmith,
 		npcRoleEnchantsmith, "SW.Area.Camp", ue5.Vec3{X: cx + 30, Y: cy + 440, Z: cz}, 240)
 	s.addNPCLocked("CampMerchant", "SW.NPC.VillageMerchant", guidPkgNPCMerchant, guidCDONPCMerchant,
-		npcRoleMerchant, "SW.Area.Camp", ue5.Vec3{X: cx + 420, Y: cy - 330, Z: cz}, 120)
+		npcRoleMerchant, "SW.Area.Camp", ue5.Vec3{X: cx + 220, Y: cy - 340, Z: cz}, 120)
 
 	// Village Town Merchants at exact retail DT_MerchantLocationsDefinition.json coordinates.
 	s.addNPCLocked("TownMerchant", "SW.NPC.VillageMerchant", guidPkgNPCMerchant, guidCDONPCMerchant,
