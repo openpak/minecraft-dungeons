@@ -120,8 +120,7 @@ func (s *session) replicateNPCToPeer(peer *cleanPeer, npc *npcEntity) {
 		s.mu.Unlock()
 		return
 	}
-	gsCh, ok := peer.actorChByGUID[guidGameState]
-	if !ok {
+	if _, ok := peer.actorChByGUID[guidGameState]; !ok {
 		s.mu.Unlock()
 		return
 	}
@@ -137,10 +136,6 @@ func (s *session) replicateNPCToPeer(peer *cleanPeer, npc *npcEntity) {
 	typeTag := npc.TypeTag
 	s.mu.Unlock()
 
-	if len(exports) > 0 {
-		s.sendNetGUIDExports(peer, gsCh, exports)
-	}
-
 	rw := ue5.NewRepWriter()
 	rw.WriteRole(ue5.RepActorRemoteRole, ue5.RoleSimulatedProxy)
 	rw.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
@@ -149,7 +144,7 @@ func (s *session) replicateNPCToPeer(peer *cleanPeer, npc *npcEntity) {
 	tail, tailBits := ue5.BuildDungeonsCharacterChannelOpenTail(typeTag)
 	_ = yaw
 
-	s.sendBunch(peer, ue5.BuildActorOpenBunch(ch, openSeq, nil, ue5.NewActorParams{
+	s.sendBunch(peer, ue5.BuildActorOpenBunch(ch, openSeq, exports, ue5.NewActorParams{
 		ActorGUID:           actorGUID,
 		ArchetypeGUID:       cdoGUID,
 		LevelGUID:           0,

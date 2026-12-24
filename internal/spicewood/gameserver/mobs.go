@@ -278,8 +278,7 @@ func (s *session) replicateMobToPeer(peer *cleanPeer, mob *mobEntity) {
 		s.mu.Unlock()
 		return
 	}
-	gsCh, ok := peer.actorChByGUID[guidGameState]
-	if !ok {
+	if _, ok := peer.actorChByGUID[guidGameState]; !ok {
 		s.mu.Unlock()
 		return
 	}
@@ -295,10 +294,6 @@ func (s *session) replicateMobToPeer(peer *cleanPeer, mob *mobEntity) {
 	arch := mob.Arch
 	s.mu.Unlock()
 
-	if len(exports) > 0 {
-		s.sendNetGUIDExports(peer, gsCh, exports)
-	}
-
 	rw := ue5.NewRepWriter()
 	rw.WriteBool(ue5.RepActorReplicateMovement, true)
 	rw.WriteRole(ue5.RepActorRemoteRole, ue5.RoleSimulatedProxy)
@@ -307,7 +302,7 @@ func (s *session) replicateMobToPeer(peer *cleanPeer, mob *mobEntity) {
 	repData, repBits := rw.Finish()
 	tail, tailBits := ue5.BuildDungeonsCharacterChannelOpenTail(arch.TypeTag)
 
-	s.sendBunch(peer, ue5.BuildActorOpenBunch(mobCh, mobSeq, nil, ue5.NewActorParams{
+	s.sendBunch(peer, ue5.BuildActorOpenBunch(mobCh, mobSeq, exports, ue5.NewActorParams{
 		ActorGUID:           actorGUID,
 		ArchetypeGUID:       arch.CDOGUID,
 		LevelGUID:           0,

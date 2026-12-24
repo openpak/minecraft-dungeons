@@ -760,7 +760,7 @@ func (s *session) handleCleanRoomPacket(addr netip.AddrPort, raw []byte) {
 			peer.inHistory |= uint64(1) << uint(back)
 		}
 	}
-	peer.processPacketAckLocked(hdr.AckedSeq, hdr.History, hdr.HistWords)
+	peer.processPacketAckLocked(hdr.AckedSeq, hdr.HistoryWords, hdr.HistWords)
 	peer.lastSeen = time.Now()
 	s.mu.Unlock()
 

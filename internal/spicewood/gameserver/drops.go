@@ -128,8 +128,7 @@ func (s *session) replicateDropToPeer(peer *cleanPeer, d *groundDropEntity) {
 		s.mu.Unlock()
 		return
 	}
-	gsCh, ok := peer.actorChByGUID[guidGameState]
-	if !ok {
+	if _, ok := peer.actorChByGUID[guidGameState]; !ok {
 		s.mu.Unlock()
 		return
 	}
@@ -141,18 +140,16 @@ func (s *session) replicateDropToPeer(peer *cleanPeer, d *groundDropEntity) {
 	cdoGUID := d.CDOGUID
 	s.mu.Unlock()
 
-	if len(exports) > 0 {
-		s.sendNetGUIDExports(peer, gsCh, exports)
-	}
-
 	// BP_Emerald_C / BP_Soul_C / BP_SpringStone_C inherit /Script/SWCoreGameplay.GearActor
 	// (AGearActor, vtable 0x9080340), whose OnActorChannelOpen (slot 146) is 0x1090
 	// (AActor empty default — reads NO ChannelOpenTail).
+	// Attach archetype NetGUID exports inline so ReceiveNetGUIDBunch runs
+	// atomically before SerializeNewActor (immune to cross-channel UDP reordering).
 	rw := ue5.NewRepWriter()
 	rw.WriteRole(ue5.RepActorRemoteRole, ue5.RoleSimulatedProxy)
 	rw.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
 	repData, repBits := rw.Finish()
-	s.sendBunch(peer, ue5.BuildActorOpenBunch(ch, seq, nil, ue5.NewActorParams{
+	s.sendBunch(peer, ue5.BuildActorOpenBunch(ch, seq, exports, ue5.NewActorParams{
 		ActorGUID:     actorGUID,
 		ArchetypeGUID: cdoGUID,
 		LevelGUID:     0,

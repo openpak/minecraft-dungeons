@@ -35,10 +35,11 @@ const (
 type PacketHeader struct {
 	SessionID          uint8
 	ClientID           uint8
-	Seq                uint16 // 14-bit packet sequence
-	AckedSeq           uint16 // 14-bit last received peer sequence
-	History            uint64 // up to 64-bit ack bitmask (optional words)
-	HistWords          uint8  // number of 32-bit history words (1..8)
+	Seq                uint16    // 14-bit packet sequence
+	AckedSeq           uint16    // 14-bit last received peer sequence
+	History            uint64    // lower 64 bits of ack bitmask (words 0..1)
+	HistoryWords       [8]uint32 // full up-to-256-bit FNetPacketNotify ack bitmask
+	HistWords          uint8     // number of 32-bit history words (1..8)
 	HasJitterClock     bool
 	JitterClockTime    uint32 // 10-bit ms [0..999] or 1023 (unset)
 	HasServerFrameTime bool
@@ -96,10 +97,14 @@ func ParseGamePacket(raw []byte) (*PacketHeader, []*Bunch, error) {
 	wordCount := uint8((packed & 0xF) + 1)
 
 	var history uint64
+	var histWords [8]uint32
 	for i := uint8(0); i < wordCount; i++ {
 		w, err := r.ReadUint32()
 		if err != nil {
 			return nil, nil, err
+		}
+		if i < 8 {
+			histWords[i] = w
 		}
 		if i < 2 {
 			history |= uint64(w) << (uint(i) * 32)
@@ -150,6 +155,7 @@ func ParseGamePacket(raw []byte) (*PacketHeader, []*Bunch, error) {
 		Seq:                seq,
 		AckedSeq:           ackedSeq,
 		History:            history,
+		HistoryWords:       histWords,
 		HistWords:          wordCount,
 		HasJitterClock:     hasJitter,
 		JitterClockTime:    jitterClock,

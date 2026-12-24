@@ -138,8 +138,7 @@ func (s *session) replicateProjectileToPeer(peer *cleanPeer, pr *projectileEntit
 		s.mu.Unlock()
 		return
 	}
-	gsCh, ok := peer.actorChByGUID[guidGameState]
-	if !ok {
+	if _, ok := peer.actorChByGUID[guidGameState]; !ok {
 		s.mu.Unlock()
 		return
 	}
@@ -150,20 +149,18 @@ func (s *session) replicateProjectileToPeer(peer *cleanPeer, pr *projectileEntit
 	actorGUID, cdoGUID := pr.ActorGUID, pr.CDOGUID
 	s.mu.Unlock()
 
-	if len(exports) > 0 {
-		s.sendNetGUIDExports(peer, gsCh, exports)
-	}
-
 	// BP_BowArrow_C / BP_CrossbowDefault_Arrow_C / BP_Skeleton_Arrow_C /
 	// BP_SpiderWebProj_C / BP_Pillager_Arrow_C / BP_SoulOrbProjectile_C inherit
 	// /Script/Dungeons.Arrow (AArrow, vtable 0x949c710), whose OnActorChannelOpen
 	// (slot 146) is 0x1090 (AActor empty default — reads NO ChannelOpenTail).
+	// Attach archetype NetGUID exports inline so ReceiveNetGUIDBunch runs
+	// atomically before SerializeNewActor (immune to cross-channel UDP reordering).
 	rw := ue5.NewRepWriter()
 	rw.WriteBool(ue5.RepActorReplicateMovement, true)
 	rw.WriteRole(ue5.RepActorRemoteRole, ue5.RoleSimulatedProxy)
 	rw.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
 	repData, repBits := rw.Finish()
-	s.sendBunch(peer, ue5.BuildActorOpenBunch(ch, seq, nil, ue5.NewActorParams{
+	s.sendBunch(peer, ue5.BuildActorOpenBunch(ch, seq, exports, ue5.NewActorParams{
 		ActorGUID:     actorGUID,
 		ArchetypeGUID: cdoGUID,
 		LevelGUID:     0,

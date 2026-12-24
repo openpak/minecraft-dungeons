@@ -8,13 +8,14 @@ import (
 
 const (
 	reliableMaxQueue         = 512
-	reliableMaxRetries       = 25
+	reliableMaxRetries       = 10
 	reliableMaxTTL           = 30 * time.Second
-	reliableNakMinInterval   = 120 * time.Millisecond
-	reliableTimeoutInterval  = 300 * time.Millisecond
+	reliableNakMinInterval   = 150 * time.Millisecond
+	reliableTimeoutInterval  = 1000 * time.Millisecond
+	reliableMaxBackoff       = 4000 * time.Millisecond
 	reliableMaxPerTick       = 8
 	reliableRetransmitPace   = 2 * time.Millisecond
-	reliableIdlePeerDeadline = 15 * time.Second
+	reliableActivePeerWindow = 1500 * time.Millisecond
 )
 
 // reliableOutEntry tracks one outgoing reliable UE 5.6 bunch (or single
@@ -49,11 +50,18 @@ func (p *cleanPeer) enqueueReliableLocked(part *ue5.Bunch, pktSeq uint16, now ti
 	})
 }
 
+func historyHasBit(words [8]uint32, bit uint) bool {
+	if bit >= 256 {
+		return false
+	}
+	return (words[bit/32] & (uint32(1) << (bit % 32))) != 0
+}
+
 // processPacketAckLocked applies an incoming UE 5.6 FNetPacketNotify header
-// (AckedSeq + History bitmask, where bit 0 is AckedSeq and bit k is
-// (AckedSeq - k) & PacketSeqMask) to retire acknowledged reliable bunches and
-// mark explicitly NAK'd bunches for fast retransmission.
-func (p *cleanPeer) processPacketAckLocked(ackedSeq uint16, history uint64, histWords uint8) {
+// (AckedSeq + up to 256-bit History bitmask, where bit 0 is AckedSeq and bit k
+// is (AckedSeq - k) & PacketSeqMask) to retire acknowledged reliable bunches
+// and mark explicitly NAK'd bunches for fast retransmission.
+func (p *cleanPeer) processPacketAckLocked(ackedSeq uint16, historyWords [8]uint32, histWords uint8) {
 	if len(p.outReliable) == 0 {
 		return
 	}
@@ -61,8 +69,8 @@ func (p *cleanPeer) processPacketAckLocked(ackedSeq uint16, history uint64, hist
 	if validBits == 0 {
 		validBits = 32
 	}
-	if validBits > 64 {
-		validBits = 64
+	if validBits > 256 {
+		validBits = 256
 	}
 
 	dst := p.outReliable[:0]
@@ -70,7 +78,7 @@ func (p *cleanPeer) processPacketAckLocked(ackedSeq uint16, history uint64, hist
 		acked := false
 		for _, seq := range e.sentSeqs {
 			age := uint((ackedSeq - seq) & ue5.PacketSeqMask)
-			if age < validBits && (history&(uint64(1)<<age)) != 0 {
+			if age < validBits && historyHasBit(historyWords, age) {
 				acked = true
 				break
 			}
@@ -78,12 +86,12 @@ func (p *cleanPeer) processPacketAckLocked(ackedSeq uint16, history uint64, hist
 		if acked {
 			continue
 		}
-		// Check whether the most recent transmission has been skipped (NAK) or
-		// fallen behind the ack window without confirmation. Minor out-of-order
-		// jitter is still debounced by reliableNakMinInterval before resending.
+		// Only mark explicitly NAK'd when the peer's AckedSeq has advanced past
+		// e.lastSeq and that sequence bit is explicitly 0 inside the peer's
+		// history window (or fell past the 256-bit window without being ACKed).
 		lastAge := uint((ackedSeq - e.lastSeq) & ue5.PacketSeqMask)
 		if lastAge >= 1 && lastAge < 8192 {
-			if lastAge >= validBits || (history&(uint64(1)<<lastAge)) == 0 {
+			if lastAge >= validBits || !historyHasBit(historyWords, lastAge) {
 				e.naked = true
 			}
 		}
@@ -94,7 +102,10 @@ func (p *cleanPeer) processPacketAckLocked(ackedSeq uint16, history uint64, hist
 
 // tickReliableRetransmit runs at 10 Hz and retransmits any NAK'd or timed-out
 // reliable bunches so multi-part FastArray deltas (such as BP_QuestRunner_C's
-// 926-task ReplicatedTasks) and actor spawns never stall on UDP packet loss.
+// 1073-task ReplicatedTasks) and actor spawns never stall on UDP packet loss.
+// Timeout-based retransmissions pause whenever the peer is silent (> 1.5s, e.g.
+// during synchronous Switch map/blueprint asset loading) so we never flood the
+// client's 256-packet FNetPacketNotify sequence window during load hitches.
 func (s *session) tickReliableRetransmit(now time.Time) {
 	type txItem struct {
 		peer  *cleanPeer
@@ -107,9 +118,7 @@ func (s *session) tickReliableRetransmit(now time.Time) {
 		if len(peer.outReliable) == 0 {
 			continue
 		}
-		if !peer.lastSeen.IsZero() && now.Sub(peer.lastSeen) > reliableIdlePeerDeadline {
-			continue
-		}
+		peerActive := !peer.lastSeen.IsZero() && now.Sub(peer.lastSeen) <= reliableActivePeerWindow
 		// Prune permanently expired entries first.
 		kept := peer.outReliable[:0]
 		sentForPeer := 0
@@ -118,11 +127,15 @@ func (s *session) tickReliableRetransmit(now time.Time) {
 				continue
 			}
 			kept = append(kept, e)
-			if sentForPeer >= reliableMaxPerTick {
+			if !peerActive || sentForPeer >= reliableMaxPerTick {
 				continue
 			}
 			elapsed := now.Sub(e.sentAt)
-			if (e.naked && elapsed >= reliableNakMinInterval) || elapsed >= reliableTimeoutInterval {
+			timeout := reliableTimeoutInterval << min(e.retries, 2)
+			if timeout > reliableMaxBackoff {
+				timeout = reliableMaxBackoff
+			}
+			if (e.naked && elapsed >= reliableNakMinInterval) || elapsed >= timeout {
 				toSend = append(toSend, txItem{peer: peer, entry: e})
 				sentForPeer++
 			}

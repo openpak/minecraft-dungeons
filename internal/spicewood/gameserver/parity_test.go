@@ -139,7 +139,7 @@ func TestPhase5QuestRunnerNPCsGroundDropsProjectilesAndBossPhases(t *testing.T) 
 	}
 }
 
-func TestQuestRunnerReplicatesAll44QuestsAnd926Tasks(t *testing.T) {
+func TestQuestRunnerReplicatesAll50QuestsAnd1073Tasks(t *testing.T) {
 	s, p1, _ := newTestPvESession(t)
 	s.mu.Lock()
 	p1.activeQuestID = "CA00"
@@ -162,7 +162,7 @@ func TestQuestRunnerReplicatesAll44QuestsAnd926Tasks(t *testing.T) {
 	if tEntries[214].TaskIdIndex != 214 || tEntries[214].State != ue5.QuestTaskStateActive || tEntries[214].CompletedTaskCount != 2 {
 		t.Fatalf("expected CA00_K01 (post-order index 214) Active with progress=2, got %+v", tEntries[214])
 	}
-	// Verify the 926-task CustomDelta payload splits cleanly and fits well under
+	// Verify the 1073-task CustomDelta payload splits cleanly and fits well under
 	// UE 5.6 NetMaxConstructedPartialBunchSizeBytes (65536 bytes).
 	payload, bits := ue5.BuildTaskReplicationDeltaPayload(1, tEntries)
 	if len(payload) >= 65536 {
@@ -174,7 +174,7 @@ func TestQuestRunnerReplicatesAll44QuestsAnd926Tasks(t *testing.T) {
 	}
 	parts := ue5.SplitBunch(b, maxBunchPayloadBits)
 	if len(parts) < 2 {
-		t.Fatalf("expected 926-task delta to split across multiple partial bunches, got %d", len(parts))
+		t.Fatalf("expected 1073-task delta to split across multiple partial bunches, got %d", len(parts))
 	}
 }
 
@@ -222,8 +222,8 @@ func TestReliableAckAndNakRetransmission(t *testing.T) {
 	p1.enqueueReliableLocked(b1, 10, now)
 	p1.enqueueReliableLocked(b2, 11, now)
 	p1.enqueueReliableLocked(b3, 12, now)
-	// Peer received seq 10 and seq 12, but missed seq 11 (AckedSeq=12, History=0b101 = 5).
-	p1.processPacketAckLocked(12, 0b101, 1)
+	// Peer received seq 10 and seq 12, but missed seq 11 (AckedSeq=12, HistoryWords[0]=0b101 = 5).
+	p1.processPacketAckLocked(12, [8]uint32{0b101}, 1)
 	pendingAfterSelective := len(p1.outReliable)
 	var chSeqAfterSelective uint32
 	var nakedAfterSelective bool
@@ -239,8 +239,8 @@ func TestReliableAckAndNakRetransmission(t *testing.T) {
 		t.Fatal("expected missing seq 11 to be marked naked")
 	}
 
-	// After NAK min interval (120ms), tickReliableRetransmit must resend chSeq=101 with a new packet Seq.
-	s.tickReliableRetransmit(now.Add(150 * time.Millisecond))
+	// After NAK min interval (150ms), tickReliableRetransmit must resend chSeq=101 with a new packet Seq.
+	s.tickReliableRetransmit(now.Add(160 * time.Millisecond))
 	s.mu.Lock()
 	pendingAfterRetx := len(p1.outReliable)
 	var retriesAfterRetx int
@@ -250,7 +250,7 @@ func TestReliableAckAndNakRetransmission(t *testing.T) {
 		lastSeqAfterRetx = p1.outReliable[0].lastSeq
 	}
 	// ACK of seq 13 retires the retransmitted entry cleanly.
-	p1.processPacketAckLocked(13, 0b1, 1)
+	p1.processPacketAckLocked(13, [8]uint32{0b1}, 1)
 	pendingFinal := len(p1.outReliable)
 	s.mu.Unlock()
 	if pendingAfterRetx != 1 || retriesAfterRetx != 1 || lastSeqAfterRetx != 13 {
@@ -258,5 +258,34 @@ func TestReliableAckAndNakRetransmission(t *testing.T) {
 	}
 	if pendingFinal != 0 {
 		t.Fatalf("expected queue empty after ACK of retransmitted seq 13, got %d", pendingFinal)
+	}
+
+	// Verify full 256-bit FNetPacketNotify history window (word 3, bit 4 => delta 100).
+	s.mu.Lock()
+	bFar := &ue5.Bunch{Reliable: true, ChIndex: 9, ChSequence: 200, ChName: "Actor", Data: []byte{0xdd}, DataBits: 8}
+	p1.enqueueReliableLocked(bFar, 50, now)
+	var hw [8]uint32
+	hw[0] = 1        // delta 0 (seq 150)
+	hw[3] = 1 << 4   // delta 3*32 + 4 = 100 (seq 50)
+	p1.processPacketAckLocked(150, hw, 4)
+	pendingFar := len(p1.outReliable)
+	s.mu.Unlock()
+	if pendingFar != 0 {
+		t.Fatalf("expected seq 50 to be ACKed via 256-bit HistoryWords[3], pending=%d", pendingFar)
+	}
+
+	// Verify load-hitch silence suppression: when peer hasn't sent a packet for >1.5s,
+	// tickReliableRetransmit pauses retransmissions so asset-load hitches don't trigger storms.
+	s.mu.Lock()
+	bHitch := &ue5.Bunch{Reliable: true, ChIndex: 9, ChSequence: 201, ChName: "Actor", Data: []byte{0xee}, DataBits: 8}
+	p1.lastSeen = now
+	p1.enqueueReliableLocked(bHitch, 151, now)
+	s.mu.Unlock()
+	s.tickReliableRetransmit(now.Add(2 * time.Second))
+	s.mu.Lock()
+	hitchRetries := p1.outReliable[0].retries
+	s.mu.Unlock()
+	if hitchRetries != 0 {
+		t.Fatalf("expected 0 retransmits while peer is silent/hitching, got %d", hitchRetries)
 	}
 }

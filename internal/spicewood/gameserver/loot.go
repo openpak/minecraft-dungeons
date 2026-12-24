@@ -213,8 +213,7 @@ func (s *session) replicateChestToPeer(peer *cleanPeer, chest *lootChestEntity) 
 		s.mu.Unlock()
 		return
 	}
-	gsCh, ok := peer.actorChByGUID[guidGameState]
-	if !ok {
+	if _, ok := peer.actorChByGUID[guidGameState]; !ok {
 		s.mu.Unlock()
 		return
 	}
@@ -229,17 +228,13 @@ func (s *session) replicateChestToPeer(peer *cleanPeer, chest *lootChestEntity) 
 	cdoGUID := chest.CDOGUID
 	s.mu.Unlock()
 
-	if len(exports) > 0 {
-		s.sendNetGUIDExports(peer, gsCh, exports)
-	}
-
 	rw := ue5.NewRepWriter()
 	rw.WriteRole(ue5.RepActorRemoteRole, ue5.RoleSimulatedProxy)
 	rw.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
 	rw.WriteBool(ue5.RepLootActorUnlocked, opened)
 	repData, repBits := rw.Finish()
 
-	s.sendBunch(peer, ue5.BuildActorOpenBunch(ch, seq, nil, ue5.NewActorParams{
+	s.sendBunch(peer, ue5.BuildActorOpenBunch(ch, seq, exports, ue5.NewActorParams{
 		ActorGUID:     actorGUID,
 		ArchetypeGUID: cdoGUID,
 		LevelGUID:     0,
