@@ -941,6 +941,55 @@ func (rw *RepWriter) WriteMinimalReplicationTagCountMap(handle uint32, tags []st
 	}
 }
 
+// SWGameplayAbilitySpec models one replicated FSWGameplayAbilitySpec entry in
+// USWAbilitySystemComponent::SWAbilitySpecs.Items (verified against 0x90f6158,
+// 0x90f9218, and FRepLayout::ReceiveProperties_r 0x30e7830).
+// Each element has 5 replicated leaf handles (props [5..8] and FFastArraySerializerItem
+// base props carry CPF_RepSkip = 0x80000000; FItemUID 0x90b4100 has 1 uint64 handle):
+//   1: Handle.Handle (int32)
+//   2: Definition (UAbilityDefinitionExtended* NetGUID)
+//   3: OwnerUID.UID (uint64)
+//   4: GrantingType (FGameplayTag)
+//   5: ActivationRequiredEventTags (FGameplayTagContainer)
+type SWGameplayAbilitySpec struct {
+	Handle                      int32
+	DefinitionGUID              uint64
+	OwnerUID                    uint64
+	GrantingType                string
+	ActivationRequiredEventTags []string
+}
+
+// WriteSWAbilitySpecsItems writes USWAbilitySystemComponent::SWAbilitySpecs.Items
+// (handle 23) as a UE 5.6 FRepLayout REPCMD_DynamicArray of FSWGameplayAbilitySpec
+// (verified against FRepLayout::ReceiveProperties_r at 0x30e7830 lines 105-238:
+// uint16 ArrayNum, then continuous flat 1-based handles k*5 + 1..5 across all
+// elements, terminated by a single packed 0).
+func (rw *RepWriter) WriteSWAbilitySpecsItems(handle uint32, specs []SWGameplayAbilitySpec) {
+	const handlesPerSpec = 5
+	rw.writeHandle(handle)
+	rw.w.WriteUint16(uint16(len(specs)))
+	for k, sp := range specs {
+		base := uint32(k) * handlesPerSpec
+		rw.w.WriteIntPacked(base + 1)
+		rw.w.WriteInt32(sp.Handle)
+		rw.w.WriteIntPacked(base + 2)
+		rw.w.WriteIntPacked64(sp.DefinitionGUID)
+		if sp.OwnerUID != 0 {
+			rw.w.WriteIntPacked(base + 3)
+			rw.w.WriteUint64(sp.OwnerUID)
+		}
+		if sp.GrantingType != "" {
+			rw.w.WriteIntPacked(base + 4)
+			rw.w.WriteGameplayTag(sp.GrantingType)
+		}
+		if len(sp.ActivationRequiredEventTags) > 0 {
+			rw.w.WriteIntPacked(base + 5)
+			rw.w.WriteGameplayTagContainer(sp.ActivationRequiredEventTags)
+		}
+	}
+	rw.w.WriteIntPacked(0)
+}
+
 // GameplayAbilitySpec models one replicated FGameplayAbilitySpec entry in
 // UAbilitySystemComponent::ActivatableAbilities (verified against 0x8e06060
 // and FGameplayAbilitySpecContainer::NetDeltaSerialize 0x3aad218).
@@ -1178,7 +1227,6 @@ type GameplayEventData struct {
 	TargetTags        []string
 	TargetTagIndices  []uint16
 	EventMagnitude    float32
-	TargetDataUnique  uint8
 	TargetDataNum     uint8
 	TargetDataStruct  uint8
 	SessionUID        uint64
@@ -1318,15 +1366,13 @@ func ParseServerTryActivateAbilityWithEventData(paramPayload []byte, paramBits i
 		}
 		ev.EventMagnitude = math.Float32frombits(u)
 	}
-	// [9] TargetData (FGameplayAbilityTargetDataHandle::NetSerialize 0x3b3ed80)
+	// [9] TargetData (FGameplayAbilityTargetDataHandle::NetSerialize 0x3b3ed80 +
+	// FGameplayAbilityTargetDataScriptStructCache::NetSerialize 0x3b37130:
+	// uint8 DataNum directly with no UniqueId byte, followed per entry by
+	// uint8 StructIndex + FSWGameplayEventData::NetSerialize 0x4553170).
 	if has, e := r.ReadBit(); e != nil {
 		return handle, inputPressed, pk, ev, e
 	} else if has != 0 {
-		uid, e := r.ReadUint8()
-		if e != nil {
-			return handle, inputPressed, pk, ev, e
-		}
-		ev.TargetDataUnique = uid
 		dataNum, e := r.ReadUint8()
 		if e != nil {
 			return handle, inputPressed, pk, ev, e

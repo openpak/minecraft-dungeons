@@ -42,6 +42,33 @@ const (
 	guidCDOGAReviveDownedAlly   uint64 = 61
 	guidCDOGAChatWheelMessage   uint64 = 63
 
+	// UAbilityDefinitionExtended objects created in UCoreGameplaySubsystem's
+	// TypeSystemPackage (/Game/Spicewood/SWTypeSystemPackage, verified via
+	// sub_45ff120 0x45ff69c + 0x4609470 + 0x4604450) with names
+	// "SW_Player_Ability<N>" where <N> is the 0-based index in
+	// DT_PlayerDefinition.json DefaultPlayer.Abilities.
+	guidPkgSWTypeSystem  uint64 = 65
+	guidDefAbility0      uint64 = 67  // GA_HeavyJumpAttack
+	guidDefAbility1      uint64 = 69  // GA_Jump
+	guidDefAbility2      uint64 = 71  // GA_InputBufferAction (Jump)
+	guidDefAbility3      uint64 = 73  // GA_HealthPotion
+	guidDefAbility4      uint64 = 75  // GA_ToggleCompass
+	guidDefAbility5      uint64 = 77  // GA_ShowGuidance
+	guidDefAbility6      uint64 = 79  // GA_ReviveDownedAlly
+	guidDefAbility8      uint64 = 81  // GA_ItemEquip
+	guidDefAbility10     uint64 = 83  // GA_PlayerMeleeAttack
+	guidDefAbility11     uint64 = 85  // GA_PlayerRangedAim
+	guidDefAbility12     uint64 = 87  // GA_PlayerRangedAttack
+	guidDefAbility13     uint64 = 89  // GA_Interact
+	guidDefAbility14     uint64 = 91  // GA_ItemSeen
+	guidDefAbility15     uint64 = 93  // GA_Artifact Slot1
+	guidDefAbility16     uint64 = 95  // GA_Artifact Slot2
+	guidDefAbility17     uint64 = 97  // GA_Artifact Slot3
+	guidDefAbility25     uint64 = 99  // GA_Roll ForwardRoll
+	guidDefAbility26     uint64 = 101 // GA_Roll DirectionalRoll
+	guidDefAbility30     uint64 = 103 // GA_ChatWheelMessage
+	guidDefAbility65     uint64 = 105 // GA_ItemFavourite
+
 	// GameplayAbilitySpec handle constants (1-based) granted to each Hero.
 	abilityHandleMeleeAttack     int32 = 1
 	abilityHandleRangedAim       int32 = 2
@@ -109,7 +136,7 @@ var defaultOverworldSpawn = ue5.Vec3{X: -267120, Y: -12790, Z: 6392}
 // before World Partition collision finishes streaming in).
 const (
 	overworldVoidThresholdZ = 5800.0
-	terrainStreamHoldWindow = 4500 * time.Millisecond
+	terrainStreamHoldWindow = 5500 * time.Millisecond
 )
 
 const defaultOverworldYaw = 130.0
@@ -146,6 +173,57 @@ var staticNetGUIDDefs = map[uint64]ue5.NetGUIDExport{
 	guidCDOGAShowGuidance:       {GUID: guidCDOGAShowGuidance, OuterGUID: guidPkgSpicewoodGAS, Path: "Default__GA_ShowGuidance"},
 	guidCDOGAReviveDownedAlly:   {GUID: guidCDOGAReviveDownedAlly, OuterGUID: guidPkgSpicewoodGAS, Path: "Default__GA_ReviveDownedAlly"},
 	guidCDOGAChatWheelMessage:   {GUID: guidCDOGAChatWheelMessage, OuterGUID: guidPkgSpicewoodGAS, Path: "Default__GA_ChatWheelMessage"},
+	guidPkgSWTypeSystem:         {GUID: guidPkgSWTypeSystem, OuterGUID: 0, Path: "/Game/Spicewood/SWTypeSystemPackage"},
+	guidDefAbility0:             {GUID: guidDefAbility0, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability0"},
+	guidDefAbility1:             {GUID: guidDefAbility1, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability1"},
+	guidDefAbility2:             {GUID: guidDefAbility2, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability2"},
+	guidDefAbility3:             {GUID: guidDefAbility3, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability3"},
+	guidDefAbility4:             {GUID: guidDefAbility4, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability4"},
+	guidDefAbility5:             {GUID: guidDefAbility5, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability5"},
+	guidDefAbility6:             {GUID: guidDefAbility6, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability6"},
+	guidDefAbility8:             {GUID: guidDefAbility8, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability8"},
+	guidDefAbility10:            {GUID: guidDefAbility10, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability10"},
+	guidDefAbility11:            {GUID: guidDefAbility11, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability11"},
+	guidDefAbility12:            {GUID: guidDefAbility12, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability12"},
+	guidDefAbility13:            {GUID: guidDefAbility13, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability13"},
+	guidDefAbility14:            {GUID: guidDefAbility14, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability14"},
+	guidDefAbility15:            {GUID: guidDefAbility15, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability15"},
+	guidDefAbility16:            {GUID: guidDefAbility16, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability16"},
+	guidDefAbility17:            {GUID: guidDefAbility17, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability17"},
+	guidDefAbility25:            {GUID: guidDefAbility25, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability25"},
+	guidDefAbility26:            {GUID: guidDefAbility26, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability26"},
+	guidDefAbility30:            {GUID: guidDefAbility30, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability30"},
+	guidDefAbility65:            {GUID: guidDefAbility65, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability65"},
+}
+
+// defaultHeroSWAbilitySpecs maps every granted GameplayAbilitySpec handle to
+// its UAbilityDefinitionExtended inside /Game/Spicewood/SWTypeSystemPackage so
+// client-side abilities such as UGA_ItemEquip::SendEvent (0x5222f00),
+// UGA_Artifact, UGA_HealthPotion, and UGA_Roll resolve their SpecificKeyValues
+// and audio tags via USWAbilitySystemComponent::SWAbilitySpecs.
+func defaultHeroSWAbilitySpecs() []ue5.SWGameplayAbilitySpec {
+	return []ue5.SWGameplayAbilitySpec{
+		{Handle: abilityHandleMeleeAttack, DefinitionGUID: guidDefAbility10, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleRangedAim, DefinitionGUID: guidDefAbility11, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleRangedAttack, DefinitionGUID: guidDefAbility12, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleForwardRoll, DefinitionGUID: guidDefAbility25, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleDirectionalRoll, DefinitionGUID: guidDefAbility26, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleJump, DefinitionGUID: guidDefAbility1, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleJumpBuffer, DefinitionGUID: guidDefAbility2, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleHealthPotion, DefinitionGUID: guidDefAbility3, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleInteract, DefinitionGUID: guidDefAbility13, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleHeavyJumpAttack, DefinitionGUID: guidDefAbility0, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleArtifact1, DefinitionGUID: guidDefAbility15, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleArtifact2, DefinitionGUID: guidDefAbility16, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleArtifact3, DefinitionGUID: guidDefAbility17, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleItemEquip, DefinitionGUID: guidDefAbility8, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleItemSeen, DefinitionGUID: guidDefAbility14, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleItemFavourite, DefinitionGUID: guidDefAbility65, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleToggleCompass, DefinitionGUID: guidDefAbility4, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleShowGuidance, DefinitionGUID: guidDefAbility5, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleReviveAlly, DefinitionGUID: guidDefAbility6, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleChatWheel, DefinitionGUID: guidDefAbility30, GrantingType: tagPlayerDefinition},
+	}
 }
 
 // defaultHeroAbilities returns the core player GameplayAbilities from
@@ -554,7 +632,8 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	peer.heroMoveAttrGUID = uint64(12 + slot*16)
 	// Odd static NetGUID for BP_PlayerCharacter_C's stably-named default subobject
 	// "AbilitySystem" (USWAbilitySystemComponent, created in ADungeonsBaseCharacter 0x542a3a0).
-	peer.heroASCGUID = uint64(101 + slot*2)
+	// Offset >= 1001 keeps per-peer subobject GUIDs clear of staticNetGUIDDefs.
+	peer.heroASCGUID = uint64(1001 + slot*2)
 	peer.initialSpawnPos = ue5.Vec3{
 		X: defaultOverworldSpawn.X + float64(slot)*150,
 		Y: defaultOverworldSpawn.Y,
@@ -615,6 +694,14 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 		guidCDOGAItemEquip, guidCDOGAItemSeen, guidCDOGAItemFavourite,
 		guidCDOGAToggleCompass, guidCDOGAShowGuidance,
 		guidCDOGAReviveDownedAlly, guidCDOGAChatWheelMessage,
+	)
+	heroSWAbilityDefExports := peer.collectExportsLocked(
+		guidPkgSWTypeSystem,
+		guidDefAbility0, guidDefAbility1, guidDefAbility2, guidDefAbility3,
+		guidDefAbility4, guidDefAbility5, guidDefAbility6, guidDefAbility8,
+		guidDefAbility10, guidDefAbility11, guidDefAbility12, guidDefAbility13,
+		guidDefAbility14, guidDefAbility15, guidDefAbility16, guidDefAbility17,
+		guidDefAbility25, guidDefAbility26, guidDefAbility30, guidDefAbility65,
 	)
 
 	peer.inventory = defaultHeroEquipment(peer.playerID, slot)
@@ -773,6 +860,17 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	s.sendNetGUIDExports(peer, heroCh, heroAbilityExports)
 	abDelta, abDeltaBits := ue5.BuildActivatableAbilitiesDeltaPayload(1, defaultHeroAbilities(heroGUID))
 	s.sendBunch(peer, ue5.BuildSubobjectFieldBunch(heroCh, allocSeq(heroCh), nil, heroASCGUID, ue5.FieldASCActivatableAbilities, ue5.ASCMaxNetFieldIndex, abDelta, abDeltaBits))
+
+	// Build & send 9: Export /Game/Spicewood/SWTypeSystemPackage SW_Player_Ability<N>
+	// NetGUIDs in standalone non-partial bunches, then replicate
+	// USWAbilitySystemComponent::SWAbilitySpecs (handles 23 & 24) with
+	// HasPackageMapExports=false so SplitBunch splits and reassembles cleanly.
+	s.sendNetGUIDExports(peer, heroCh, heroSWAbilityDefExports)
+	swSpecsRep := ue5.NewRepWriter()
+	swSpecsRep.WriteSWAbilitySpecsItems(ue5.RepASCSWAbilitySpecsItems, defaultHeroSWAbilitySpecs())
+	swSpecsRep.WriteObjectGUID(ue5.RepASCSWAbilitySpecsOwner, heroASCGUID)
+	swSpecsData, swSpecsBits := swSpecsRep.Finish()
+	s.sendBunch(peer, ue5.BuildSubobjectUpdateBunch(heroCh, allocSeq(heroCh), nil, heroASCGUID, swSpecsData, swSpecsBits))
 
 	// Fallback timer: normally ServerAcknowledgePossession triggers dismissal
 	// immediately once the client finishes streaming Overworld sublevels (up to
@@ -1043,14 +1141,23 @@ func (s *session) pulseInputUnlock(peer *cleanPeer) {
 		clearData, clearBits := clearRep.Finish()
 		s.sendBunch(peer, ue5.BuildSubobjectUpdateBunch(ch, clearSeq, nil, ascGUID, clearData, clearBits))
 
-		// Re-sync ActivatableAbilities and UInventoryManagerComponent::ReplicatedItems
-		// now that BeginPlay and SWUI UIF_Store have finished binding their
-		// OnInventoryChanged / GameplayMessageRouter listeners.
+		// Re-sync ActivatableAbilities, SWAbilitySpecs, and
+		// UInventoryManagerComponent::ReplicatedItems now that BeginPlay and
+		// SWUI UIF_Store have finished binding their listeners.
 		s.mu.Lock()
 		abSeq := peer.nextChSeqLocked(ch)
 		s.mu.Unlock()
 		abDelta, abDeltaBits := ue5.BuildActivatableAbilitiesDeltaPayload(2, defaultHeroAbilities(heroGUID))
 		s.sendBunch(peer, ue5.BuildSubobjectFieldBunch(ch, abSeq, nil, ascGUID, ue5.FieldASCActivatableAbilities, ue5.ASCMaxNetFieldIndex, abDelta, abDeltaBits))
+
+		s.mu.Lock()
+		swSeq := peer.nextChSeqLocked(ch)
+		s.mu.Unlock()
+		swSpecsRep := ue5.NewRepWriter()
+		swSpecsRep.WriteSWAbilitySpecsItems(ue5.RepASCSWAbilitySpecsItems, defaultHeroSWAbilitySpecs())
+		swSpecsRep.WriteObjectGUID(ue5.RepASCSWAbilitySpecsOwner, ascGUID)
+		swSpecsData, swSpecsBits := swSpecsRep.Finish()
+		s.sendBunch(peer, ue5.BuildSubobjectUpdateBunch(ch, swSeq, nil, ascGUID, swSpecsData, swSpecsBits))
 
 		s.mu.Lock()
 		peer.invRepKey++
@@ -1317,8 +1424,13 @@ func (s *session) handleHeroSubobjectRPC(peer *cleanPeer, blk ue5.ActorContentBl
 			s.mu.Lock()
 			removed := salvageItemsLocked(peer, uids)
 			s.mu.Unlock()
-			s.broker.log.Info("spicewood inventory rpc Server_TrySalvageItems",
-				"party", s.partyID, "requested", len(uids), "removed", removed)
+			if len(uids) == 0 {
+				s.broker.log.Debug("spicewood inventory rpc Server_TrySalvageItems (empty)",
+					"party", s.partyID)
+			} else {
+				s.broker.log.Info("spicewood inventory rpc Server_TrySalvageItems",
+					"party", s.partyID, "requested", len(uids), "removed", removed)
+			}
 			if removed > 0 {
 				s.sendInventorySync(peer)
 			}

@@ -953,9 +953,9 @@ func TestParseServerTryActivateAbilityWithEventData(t *testing.T) {
 	w.WriteGameplayTagContainer([]string{"SW.ItemSlot.Equipment.MeleeWeapon"})
 	// [8] EventMagnitude = absent
 	w.WriteBit(0)
-	// [9] TargetData (FGameplayAbilityTargetDataHandle: UniqueId=1, DataNum=1, StructIdx=2, SessionUID=1005)
+	// [9] TargetData (FGameplayAbilityTargetDataHandle::NetSerialize 0x3b3ed80:
+	// uint8 DataNum=1 directly, then uint8 StructIdx=2 + uint64 SessionUID=1005)
 	w.WriteBit(1)
-	w.WriteUint8(1)
 	w.WriteUint8(1)
 	w.WriteUint8(2)
 	w.WriteUint64(1005)
@@ -968,8 +968,60 @@ func TestParseServerTryActivateAbilityWithEventData(t *testing.T) {
 		t.Fatalf("header mismatch: handle=%d pressed=%v pk=%+v", handle, pressed, pk)
 	}
 	if ev.EventTagNetIndex != 412 || ev.InstigatorGUID != 8 || len(ev.TargetTags) != 1 ||
-		ev.TargetTags[0] != "SW.ItemSlot.Equipment.MeleeWeapon" || ev.TargetDataNum != 1 || ev.SessionUID != 1005 {
+		ev.TargetTags[0] != "SW.ItemSlot.Equipment.MeleeWeapon" || ev.TargetDataNum != 1 ||
+		ev.TargetDataStruct != 2 || ev.SessionUID != 1005 {
 		t.Fatalf("event data mismatch: %+v", ev)
+	}
+}
+
+func TestWriteSWAbilitySpecsItems(t *testing.T) {
+	rw := NewRepWriter()
+	rw.WriteSWAbilitySpecsItems(RepASCSWAbilitySpecsItems, []SWGameplayAbilitySpec{
+		{Handle: 14, DefinitionGUID: 81, GrantingType: "SW.Player"},
+		{Handle: 11, DefinitionGUID: 93, OwnerUID: 1004, GrantingType: "SW.Player", ActivationRequiredEventTags: []string{"SW.Event.Item.Equip"}},
+	})
+	rw.WriteObjectGUID(RepASCSWAbilitySpecsOwner, 1001)
+	data, numBits := rw.Finish()
+
+	r := NewBitReader(data, numBits)
+	chk, _ := r.ReadBit()
+	hArr, _ := r.ReadIntPacked()
+	arrNum, _ := r.ReadUint16()
+	if chk != 0 || hArr != RepASCSWAbilitySpecsItems || arrNum != 2 {
+		t.Fatalf("header mismatch: chk=%d h=%d num=%d", chk, hArr, arrNum)
+	}
+	// Element 0 (base=0): handles 1, 2, 4
+	h0_1, _ := r.ReadIntPacked()
+	v0_h, _ := r.ReadInt32()
+	h0_2, _ := r.ReadIntPacked()
+	v0_d, _ := r.ReadIntPacked64()
+	h0_4, _ := r.ReadIntPacked()
+	v0_g, _, err := ReadGameplayTag(r, 13)
+	if err != nil || h0_1 != 1 || v0_h != 14 || h0_2 != 2 || v0_d != 81 || h0_4 != 4 || v0_g != "SW.Player" {
+		t.Fatalf("elem 0 mismatch: h=(%d,%d,%d) v=(%d,%d,%q) err=%v", h0_1, h0_2, h0_4, v0_h, v0_d, v0_g, err)
+	}
+	// Element 1 (base=5): handles 6, 7, 8, 9, 10
+	h1_1, _ := r.ReadIntPacked()
+	v1_h, _ := r.ReadInt32()
+	h1_2, _ := r.ReadIntPacked()
+	v1_d, _ := r.ReadIntPacked64()
+	h1_3, _ := r.ReadIntPacked()
+	v1_o, _ := r.ReadUint64()
+	h1_4, _ := r.ReadIntPacked()
+	v1_g, _, _ := ReadGameplayTag(r, 13)
+	h1_5, _ := r.ReadIntPacked()
+	v1_t, _, err := ReadGameplayTagContainer(r, 13)
+	if err != nil || h1_1 != 6 || v1_h != 11 || h1_2 != 7 || v1_d != 93 || h1_3 != 8 || v1_o != 1004 ||
+		h1_4 != 9 || v1_g != "SW.Player" || h1_5 != 10 || len(v1_t) != 1 || v1_t[0] != "SW.Event.Item.Equip" {
+		t.Fatalf("elem 1 mismatch: h=(%d,%d,%d,%d,%d) v=(%d,%d,%d,%q,%v) err=%v",
+			h1_1, h1_2, h1_3, h1_4, h1_5, v1_h, v1_d, v1_o, v1_g, v1_t, err)
+	}
+	arrTerm, _ := r.ReadIntPacked()
+	hOwn, _ := r.ReadIntPacked()
+	vOwn, _ := r.ReadIntPacked64()
+	repTerm, _ := r.ReadIntPacked()
+	if arrTerm != 0 || hOwn != RepASCSWAbilitySpecsOwner || vOwn != 1001 || repTerm != 0 || r.BitsLeft() != 0 {
+		t.Fatalf("trailer mismatch: arrTerm=%d hOwn=%d vOwn=%d repTerm=%d left=%d", arrTerm, hOwn, vOwn, repTerm, r.BitsLeft())
 	}
 }
 
