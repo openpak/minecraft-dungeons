@@ -6,8 +6,9 @@ import (
 
 type questDefinition struct {
 	ID            string // Retail DT_QuestLibraries.json id (e.g. "CA00", "CA01", "TOa1_S01_A")
-	LibraryIndex  uint8  // 0-based index across DT_QuestLibraries.json (CA00=8, CA01=0, TOa1_S01_A=39)
-	TaskIndex     uint16 // Primary tracked subgoal task index
+	LibraryIndex  uint8  // 0-based index across DT_QuestLibraries.json (44 quests: CA01=0, CA00=8, TOa1_S01_A=39)
+	RootTaskIndex uint16 // Root Sequence01 pre-order task index in DT_QuestLibraries.json (926 total nodes)
+	TaskIndex     uint16 // Primary UI-visible subgoal task index in DT_QuestLibraries.json
 	Title         string
 	AreaTag       string
 	TargetKills   int
@@ -20,36 +21,38 @@ type questDefinition struct {
 }
 
 // worldQuests maps our authoritative progression chain to real Switch v1.2.2.0
-// DT_QuestLibraries.json quest IDs and global LibraryIndices so BP_QuestRunner_C
-// displays authentic titles, icons, and progress directly on the Switch HUD.
+// DT_QuestLibraries.json quest IDs and verified pre-order node indices
+// (ForEachTaskRecursive 0x48a8660: 44 quests, 926 nodes) so BP_QuestRunner_C
+// passes BeginPlay/CheckTasksReplicated and displays authentic titles and
+// progress directly on the Switch HUD.
 var worldQuests = []questDefinition{
 	{
-		ID: "CA00", LibraryIndex: 8, TaskIndex: 180, Title: "Escape from Camp",
+		ID: "CA00", LibraryIndex: 8, RootTaskIndex: 211, TaskIndex: 215, Title: "Escape from Camp",
 		AreaTag: "SW.Area.Camp", TargetKills: 3,
 		XPReward: 100, EmeraldReward: 50, SpringReward: 3, DropRare: true,
 	},
 	{
-		ID: "TOa1_S01_A", LibraryIndex: 39, TaskIndex: 719, Title: "The Merchant",
+		ID: "TOa1_S01_A", LibraryIndex: 39, RootTaskIndex: 899, TaskIndex: 901, Title: "The Merchant",
 		AreaTag: "SW.Area.Camp", TargetChests: 1,
 		XPReward: 60, EmeraldReward: 35, SpringReward: 2,
 	},
 	{
-		ID: "CA01", LibraryIndex: 0, TaskIndex: 1, Title: "Plains A1: Core Quest",
+		ID: "CA01", LibraryIndex: 0, RootTaskIndex: 0, TaskIndex: 2, Title: "Plains A1: Core Quest",
 		AreaTag: "SW.Area.Plains.A1", TargetKills: 4,
 		XPReward: 160, EmeraldReward: 85, SpringReward: 4, DropRare: true,
 	},
 	{
-		ID: "PLa2_S15_A", LibraryIndex: 32, TaskIndex: 597, Title: "Supply Raid",
+		ID: "PLa2_S15_A", LibraryIndex: 32, RootTaskIndex: 732, TaskIndex: 736, Title: "Supply Raid",
 		AreaTag: "SW.Area.Plains.A2", TargetKills: 4,
 		XPReward: 180, EmeraldReward: 100, SpringReward: 5, DropRare: true,
 	},
 	{
-		ID: "FOa1_S10_A", LibraryIndex: 24, TaskIndex: 426, Title: "The Cleric's Apprentice",
+		ID: "FOa1_S10_A", LibraryIndex: 24, RootTaskIndex: 526, TaskIndex: 527, Title: "The Cleric's Apprentice",
 		AreaTag: "SW.Area.Forest.A1", TargetBossTag: "SW.Mob.Monstrosity.Moss",
 		XPReward: 250, EmeraldReward: 150, SpringReward: 8, DropRare: true,
 	},
 	{
-		ID: "DEa1_S12_A", LibraryIndex: 25, TaskIndex: 434, Title: "Fortress Halls",
+		ID: "DEa1_S12_A", LibraryIndex: 25, RootTaskIndex: 535, TaskIndex: 536, Title: "Fortress Halls",
 		AreaTag: "SW.Area.Desert.A1.FortHalls", TargetBossTag: "SW.Mob.SupremeEvoker",
 		XPReward: 350, EmeraldReward: 200, SpringReward: 10, DropRare: true,
 	},

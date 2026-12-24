@@ -13,6 +13,15 @@ const (
 	// Dynamic even NetGUID for the shared session BP_QuestRunner_C actor
 	// (strictly disjoint from per-player hero/inv GUIDs 4..260 and mob/chest/NPC GUIDs >= 4000).
 	guidQuestRunner uint64 = 3000
+
+	// Total quests and pre-order goal/task nodes in Switch v1.2.2.0
+	// DT_QuestLibraries.json (verified from AQuestRunner::BeginPlay 0x5553774,
+	// CheckTasksReplicated 0x55545d0, and ForEachTaskRecursive 0x48a8660).
+	// Both ReplicatedQuests.Items.Num()==44 AND ReplicatedTasks.Items.Num()==926
+	// must be reached before AQuestRunner::OnAllReplicated (0x5557660) unlocks
+	// the live HUD quest tracker.
+	totalQuestLibraryQuests = 44
+	totalQuestLibraryTasks  = 926
 )
 
 func init() {
@@ -53,8 +62,6 @@ func (s *session) spawnQuestRunnerOnPeer(peer *cleanPeer) {
 	openSeq := peer.nextChSeqLocked(qrCh)
 	focused := s.collectFocusedQuestsLocked()
 	qEntries, tEntries, qRepKey, tRepKey := s.buildQuestReplicationLocked()
-	qSeq := peer.nextChSeqLocked(qrCh)
-	tSeq := peer.nextChSeqLocked(qrCh)
 	s.mu.Unlock()
 
 	if len(exports) > 0 {
@@ -74,11 +81,19 @@ func (s *session) spawnQuestRunnerOnPeer(peer *cleanPeer) {
 		LevelGUID:     0,
 	}, repData, repBits))
 
+	// Allocate ChSequence immediately before each sendBunch so multi-part
+	// SplitBunch calls on the 926-task FastArray delta advance chOutSeq cleanly.
 	if len(qEntries) > 0 {
+		s.mu.Lock()
+		qSeq := peer.nextChSeqLocked(qrCh)
+		s.mu.Unlock()
 		qPayload, qBits := ue5.BuildQuestReplicationDeltaPayload(qRepKey, qEntries)
 		s.sendBunch(peer, ue5.BuildActorCustomDeltaBunch(qrCh, qSeq, nil, ue5.FieldQuestRunnerReplicatedQuests, ue5.QuestRunnerMaxNetFieldIndex, qPayload, qBits))
 	}
 	if len(tEntries) > 0 {
+		s.mu.Lock()
+		tSeq := peer.nextChSeqLocked(qrCh)
+		s.mu.Unlock()
 		tPayload, tBits := ue5.BuildTaskReplicationDeltaPayload(tRepKey, tEntries)
 		s.sendBunch(peer, ue5.BuildActorCustomDeltaBunch(qrCh, tSeq, nil, ue5.FieldQuestRunnerReplicatedTasks, ue5.QuestRunnerMaxNetFieldIndex, tPayload, tBits))
 	}
@@ -96,19 +111,25 @@ func (s *session) syncQuestRunnerToPeer(peer *cleanPeer) {
 	s.questRepKey++
 	focused := s.collectFocusedQuestsLocked()
 	qEntries, tEntries, qRepKey, tRepKey := s.buildQuestReplicationLocked()
-	qSeq := peer.nextChSeqLocked(qrCh)
-	tSeq := peer.nextChSeqLocked(qrCh)
-	fSeq := peer.nextChSeqLocked(qrCh)
 	s.mu.Unlock()
 
 	if len(qEntries) > 0 {
+		s.mu.Lock()
+		qSeq := peer.nextChSeqLocked(qrCh)
+		s.mu.Unlock()
 		qPayload, qBits := ue5.BuildQuestReplicationDeltaPayload(qRepKey, qEntries)
 		s.sendBunch(peer, ue5.BuildActorCustomDeltaBunch(qrCh, qSeq, nil, ue5.FieldQuestRunnerReplicatedQuests, ue5.QuestRunnerMaxNetFieldIndex, qPayload, qBits))
 	}
 	if len(tEntries) > 0 {
+		s.mu.Lock()
+		tSeq := peer.nextChSeqLocked(qrCh)
+		s.mu.Unlock()
 		tPayload, tBits := ue5.BuildTaskReplicationDeltaPayload(tRepKey, tEntries)
 		s.sendBunch(peer, ue5.BuildActorCustomDeltaBunch(qrCh, tSeq, nil, ue5.FieldQuestRunnerReplicatedTasks, ue5.QuestRunnerMaxNetFieldIndex, tPayload, tBits))
 	}
+	s.mu.Lock()
+	fSeq := peer.nextChSeqLocked(qrCh)
+	s.mu.Unlock()
 	rw := ue5.NewRepWriter()
 	rw.WritePlayerFocusedQuests(ue5.RepQuestRunnerPlayerFocusedQuests, focused)
 	fData, fBits := rw.Finish()
@@ -181,8 +202,27 @@ func (s *session) buildQuestReplicationLocked() ([]ue5.QuestReplicationEntry, []
 		}
 	}
 
-	qEntries := make([]ue5.QuestReplicationEntry, 0, len(worldQuests))
-	tEntries := make([]ue5.TaskReplicationEntry, 0, len(worldQuests))
+	// Populate all 44 DT_QuestLibraries.json quests (0..43) and all 926
+	// pre-order goal/task nodes (0..925) so AQuestRunner::BeginPlay (0x5553774)
+	// and CheckTasksReplicated (0x55545d0) both succeed and call OnAllReplicated
+	// (0x5557660) to populate the live Switch HUD quest tracker.
+	qEntries := make([]ue5.QuestReplicationEntry, totalQuestLibraryQuests)
+	for i := 0; i < totalQuestLibraryQuests; i++ {
+		qEntries[i] = ue5.QuestReplicationEntry{
+			ElementID:    int32(i + 1),
+			QuestIdIndex: uint8(i),
+			State:        ue5.QuestStateAvailable,
+		}
+	}
+	tEntries := make([]ue5.TaskReplicationEntry, totalQuestLibraryTasks)
+	for i := 0; i < totalQuestLibraryTasks; i++ {
+		tEntries[i] = ue5.TaskReplicationEntry{
+			ElementID:   int32(i + 1),
+			TaskIdIndex: uint16(i),
+			State:       ue5.QuestTaskStateNotSet,
+		}
+	}
+
 	for i, q := range worldQuests {
 		state := ue5.QuestStateAvailable
 		taskState := ue5.QuestTaskStateNotSet
@@ -206,18 +246,17 @@ func (s *session) buildQuestReplicationLocked() ([]ue5.QuestReplicationEntry, []
 				prog = uint8(min(chestsByArea[q.AreaTag], 127))
 			}
 		}
-		qEntries = append(qEntries, ue5.QuestReplicationEntry{
-			ElementID:    int32(i + 1),
-			QuestIdIndex: q.LibraryIndex,
-			State:        state,
-		})
+		if int(q.LibraryIndex) < len(qEntries) {
+			qEntries[q.LibraryIndex].State = state
+		}
 		if taskState != ue5.QuestTaskStateNotSet {
-			tEntries = append(tEntries, ue5.TaskReplicationEntry{
-				ElementID:          int32(i + 1),
-				TaskIdIndex:        q.TaskIndex,
-				CompletedTaskCount: prog,
-				State:              taskState,
-			})
+			if int(q.RootTaskIndex) < len(tEntries) {
+				tEntries[q.RootTaskIndex].State = taskState
+			}
+			if int(q.TaskIndex) < len(tEntries) {
+				tEntries[q.TaskIndex].State = taskState
+				tEntries[q.TaskIndex].CompletedTaskCount = prog
+			}
 		}
 	}
 	return qEntries, tEntries, s.questRepKey, s.questRepKey

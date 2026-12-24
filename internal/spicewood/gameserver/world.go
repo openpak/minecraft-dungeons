@@ -586,16 +586,26 @@ func salvageItemsLocked(peer *cleanPeer, uids []uint64) (removed int, emeraldsEa
 }
 
 func (s *session) sendNetGUIDExports(peer *cleanPeer, ch uint32, exports []ue5.NetGUIDExport) {
-	const maxExportsPerBunch = 8
-	for i := 0; i < len(exports); i += maxExportsPerBunch {
-		end := i + maxExportsPerBunch
-		if end > len(exports) {
-			end = len(exports)
+	// Chunk exports dynamically so every NetGUID export bunch stays strictly
+	// below maxBunchPayloadBits (4096) and is NEVER split into partial bunches
+	// (UChannel::ReceivedNextBunch 0x2b17270 runs ReceiveNetGUIDBunch on the
+	// PartialInitial fragment before reassembly, truncating any split export).
+	const maxExportBunchBits = 3200
+	i := 0
+	for i < len(exports) {
+		end := i + 1
+		for end < len(exports) {
+			cand := ue5.BuildNetGUIDExportBunch(ch, 0, exports[i:end+1])
+			if cand.DataBits > maxExportBunchBits {
+				break
+			}
+			end++
 		}
 		s.mu.Lock()
 		seq := peer.nextChSeqLocked(ch)
 		s.mu.Unlock()
 		s.sendBunch(peer, ue5.BuildNetGUIDExportBunch(ch, seq, exports[i:end]))
+		i = end
 	}
 }
 

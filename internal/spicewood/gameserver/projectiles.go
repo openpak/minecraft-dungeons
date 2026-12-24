@@ -146,38 +146,31 @@ func (s *session) replicateProjectileToPeer(peer *cleanPeer, pr *projectileEntit
 	exports := peer.collectExportsLocked(pr.PkgGUID, pr.CDOGUID)
 	ch := peer.allocActorChannelLocked(pr.ActorGUID)
 	seq := peer.nextChSeqLocked(ch)
-	pos, vel, rot := pr.Pos, pr.Vel, pr.Rot
-	actorGUID, cdoGUID, typeTag := pr.ActorGUID, pr.CDOGUID, pr.TypeTag
+	pos, vel := pr.Pos, pr.Vel
+	actorGUID, cdoGUID := pr.ActorGUID, pr.CDOGUID
 	s.mu.Unlock()
 
 	if len(exports) > 0 {
 		s.sendNetGUIDExports(peer, gsCh, exports)
 	}
 
-	// ABaseProjectile inherits AItemActor::OnActorChannelOpen (0x4c1dfd4 -> 0x458fc38),
-	// reading (FName TypeTag, uint64, TArray Count=0) before RepLayout properties.
-	tail, tailBits := ue5.BuildDungeonsCharacterChannelOpenTail(typeTag)
-
+	// BP_BowArrow_C / BP_CrossbowDefault_Arrow_C / BP_Skeleton_Arrow_C /
+	// BP_SpiderWebProj_C / BP_Pillager_Arrow_C / BP_SoulOrbProjectile_C inherit
+	// /Script/Dungeons.Arrow (AArrow, vtable 0x949c710), whose OnActorChannelOpen
+	// (slot 146) is 0x1090 (AActor empty default — reads NO ChannelOpenTail).
 	rw := ue5.NewRepWriter()
 	rw.WriteBool(ue5.RepActorReplicateMovement, true)
 	rw.WriteRole(ue5.RepActorRemoteRole, ue5.RoleSimulatedProxy)
-	rw.WriteRepMovement(ue5.RepActorReplicatedMovement, ue5.RepMovement{
-		Location:       pos,
-		LinearVelocity: vel,
-		Rotation:       rot,
-	})
 	rw.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
 	repData, repBits := rw.Finish()
 	s.sendBunch(peer, ue5.BuildActorOpenBunch(ch, seq, nil, ue5.NewActorParams{
-		ActorGUID:           actorGUID,
-		ArchetypeGUID:       cdoGUID,
-		LevelGUID:           0,
-		HasLocation:         true,
-		Location:            pos,
-		HasVelocity:         true,
-		Velocity:            vel,
-		ChannelOpenTail:     tail,
-		ChannelOpenTailBits: tailBits,
+		ActorGUID:     actorGUID,
+		ArchetypeGUID: cdoGUID,
+		LevelGUID:     0,
+		HasLocation:   true,
+		Location:      pos,
+		HasVelocity:   true,
+		Velocity:      vel,
 	}, repData, repBits))
 }
 

@@ -139,30 +139,25 @@ func (s *session) replicateDropToPeer(peer *cleanPeer, d *groundDropEntity) {
 	pos := d.Pos
 	actorGUID := d.ActorGUID
 	cdoGUID := d.CDOGUID
-	typeTag := d.TypeTag
 	s.mu.Unlock()
 
 	if len(exports) > 0 {
 		s.sendNetGUIDExports(peer, gsCh, exports)
 	}
 
-	// BP_Emerald_C / BP_Soul_C / BP_SpringStone_C inherit AItemActor, whose
-	// OnActorChannelOpen (Switch v1.2.2.0 0x458fc38) reads the same 3-field
-	// (FName TypeTag, uint64, TArray Count=0) tail as ADungeonsBaseCharacter.
-	tail, tailBits := ue5.BuildDungeonsCharacterChannelOpenTail(typeTag)
-
+	// BP_Emerald_C / BP_Soul_C / BP_SpringStone_C inherit /Script/SWCoreGameplay.GearActor
+	// (AGearActor, vtable 0x9080340), whose OnActorChannelOpen (slot 146) is 0x1090
+	// (AActor empty default — reads NO ChannelOpenTail).
 	rw := ue5.NewRepWriter()
 	rw.WriteRole(ue5.RepActorRemoteRole, ue5.RoleSimulatedProxy)
 	rw.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
 	repData, repBits := rw.Finish()
 	s.sendBunch(peer, ue5.BuildActorOpenBunch(ch, seq, nil, ue5.NewActorParams{
-		ActorGUID:           actorGUID,
-		ArchetypeGUID:       cdoGUID,
-		LevelGUID:           0,
-		HasLocation:         true,
-		Location:            pos,
-		ChannelOpenTail:     tail,
-		ChannelOpenTailBits: tailBits,
+		ActorGUID:     actorGUID,
+		ArchetypeGUID: cdoGUID,
+		LevelGUID:     0,
+		HasLocation:   true,
+		Location:      pos,
 	}, repData, repBits))
 }
 

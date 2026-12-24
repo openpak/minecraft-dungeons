@@ -138,3 +138,73 @@ func TestPhase5QuestRunnerNPCsGroundDropsProjectilesAndBossPhases(t *testing.T) 
 			powBefore, powBefore+5, p1.inventory[0].Items[0].ItemData.ItemPower)
 	}
 }
+
+func TestQuestRunnerReplicatesAll44QuestsAnd926Tasks(t *testing.T) {
+	s, p1, _ := newTestPvESession(t)
+	s.mu.Lock()
+	p1.activeQuestID = "CA00"
+	p1.questKills = map[string]int{"SW.Area.Camp": 2}
+	qEntries, tEntries, _, _ := s.buildQuestReplicationLocked()
+	s.mu.Unlock()
+
+	if len(qEntries) != totalQuestLibraryQuests {
+		t.Fatalf("expected %d ReplicatedQuests items, got %d", totalQuestLibraryQuests, len(qEntries))
+	}
+	if len(tEntries) != totalQuestLibraryTasks {
+		t.Fatalf("expected %d ReplicatedTasks items, got %d", totalQuestLibraryTasks, len(tEntries))
+	}
+	if qEntries[8].QuestIdIndex != 8 || qEntries[8].State != ue5.QuestStateActive {
+		t.Fatalf("expected CA00 (index 8) Active, got %+v", qEntries[8])
+	}
+	if tEntries[211].TaskIdIndex != 211 || tEntries[211].State != ue5.QuestTaskStateActive {
+		t.Fatalf("expected CA00_Sequence01 (index 211) Active, got %+v", tEntries[211])
+	}
+	if tEntries[215].TaskIdIndex != 215 || tEntries[215].State != ue5.QuestTaskStateActive || tEntries[215].CompletedTaskCount != 2 {
+		t.Fatalf("expected CA00_K01 (index 215) Active with progress=2, got %+v", tEntries[215])
+	}
+	// Verify the 926-task CustomDelta payload splits cleanly and fits well under
+	// UE 5.6 NetMaxConstructedPartialBunchSizeBytes (65536 bytes).
+	payload, bits := ue5.BuildTaskReplicationDeltaPayload(1, tEntries)
+	if len(payload) >= 65536 {
+		t.Fatalf("task delta payload %d bytes exceeds NetMaxConstructedPartialBunchSizeBytes", len(payload))
+	}
+	b := ue5.BuildActorCustomDeltaBunch(7, 2, nil, ue5.FieldQuestRunnerReplicatedTasks, ue5.QuestRunnerMaxNetFieldIndex, payload, bits)
+	if b.HasPackageMapExports {
+		t.Fatal("task delta bunch must not set HasPackageMapExports")
+	}
+	parts := ue5.SplitBunch(b, maxBunchPayloadBits)
+	if len(parts) < 2 {
+		t.Fatalf("expected 926-task delta to split across multiple partial bunches, got %d", len(parts))
+	}
+}
+
+func TestNetGUIDExportsNeverSplit(t *testing.T) {
+	// Collect every staticNetGUIDDef and verify sendNetGUIDExports chunks them
+	// so every single export bunch stays strictly below maxBunchPayloadBits (4096)
+	// and never triggers partial splitting on HasPackageMapExports=1.
+	all := make([]ue5.NetGUIDExport, 0, len(staticNetGUIDDefs))
+	for _, def := range staticNetGUIDDefs {
+		all = append(all, def)
+	}
+	const maxExportBunchBits = 3200
+	i := 0
+	for i < len(all) {
+		end := i + 1
+		for end < len(all) {
+			cand := ue5.BuildNetGUIDExportBunch(3, 0, all[i:end+1])
+			if cand.DataBits > maxExportBunchBits {
+				break
+			}
+			end++
+		}
+		b := ue5.BuildNetGUIDExportBunch(3, 1, all[i:end])
+		if b.DataBits > maxBunchPayloadBits {
+			t.Fatalf("export chunk [%d:%d] is %d bits (> %d)", i, end, b.DataBits, maxBunchPayloadBits)
+		}
+		parts := ue5.SplitBunch(b, maxBunchPayloadBits)
+		if len(parts) != 1 || parts[0].Partial {
+			t.Fatalf("export chunk [%d:%d] unexpectedly split into %d parts", i, end, len(parts))
+		}
+		i = end
+	}
+}
