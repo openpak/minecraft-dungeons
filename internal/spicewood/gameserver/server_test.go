@@ -167,10 +167,11 @@ func TestCleanRoomEndToEndLoginAndJoin(t *testing.T) {
 	sendCtrl(cAlice, cSeq, sSeq, 4, false, jBytes, jBits)
 
 	// After NMT_Join, server spawns GameState (ch4), PlayerState (ch5),
-	// PlayerController (ch6), pre-exports Hero/Inventory NetGUIDs on ch5
-	// (non-partial), spawns Hero + UInventoryManagerComponent + starter
-	// ReplicatedItems on ch7 (HasPackageMapExports=false, may span partial
-	// bunches), and sends PC Pawn possession update (ch6).
+	// PlayerController (ch6), binds PlayerState.Owner = PC (ch5), pre-exports
+	// Hero/Inventory NetGUIDs on ch5 (non-partial), spawns Hero +
+	// UInventoryManagerComponent + starter ReplicatedItems on ch7
+	// (HasPackageMapExports=false, may span partial bunches), and sends PC
+	// Pawn possession update (ch6).
 	wantPrefix := []struct {
 		ch   uint32
 		open bool
@@ -178,6 +179,7 @@ func TestCleanRoomEndToEndLoginAndJoin(t *testing.T) {
 		{4, true},
 		{5, true},
 		{6, true},
+		{5, false}, // BasePlayerState.Owner = BP_GameplayPlayerController_C
 		{5, false}, // pre-Hero NetGUID export bunch
 	}
 	for i, w := range wantPrefix {
@@ -194,6 +196,24 @@ func TestCleanRoomEndToEndLoginAndJoin(t *testing.T) {
 		if b.ChIndex != w.ch || b.Open != w.open || b.ChName != "Actor" {
 			t.Fatalf("actor packet %d: got ch=%d open=%v name=%q want ch=%d open=%v",
 				i, b.ChIndex, b.Open, b.ChName, w.ch, w.open)
+		}
+		if i == 3 {
+			blocks, err := ue5.ParseActorContentBlocks(b.Data, b.DataBits, b.HasPackageMapExports)
+			if err != nil || len(blocks) != 1 || !blocks[0].HasRepLayout || !blocks[0].IsActor {
+				t.Fatalf("PlayerState Owner update invalid blocks: %+v err=%v", blocks, err)
+			}
+			r := ue5.NewBitReader(blocks[0].Payload, blocks[0].PayloadBits)
+			if _, err := r.ReadBit(); err != nil {
+				t.Fatalf("read bDoChecksum: %v", err)
+			}
+			h, err := r.ReadIntPacked()
+			if err != nil || h != ue5.RepActorOwner {
+				t.Fatalf("expected RepActorOwner (%d), got %d err=%v", ue5.RepActorOwner, h, err)
+			}
+			ownerGUID, err := r.ReadIntPacked64()
+			if err != nil || ownerGUID == 0 {
+				t.Fatalf("expected non-zero PC Owner GUID on PlayerState, got %d err=%v", ownerGUID, err)
+			}
 		}
 	}
 	// Read Hero open bunch (ch7, Open=true on first packet, HasPackageMapExports=false,

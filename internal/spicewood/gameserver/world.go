@@ -964,6 +964,17 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 		ChannelOpenTail: []byte{0, 0, 0, 0, 0}, // APlayerController::OnActorChannelOpen (0x30396d0): uint8 NetPlayerIndex=0 + uint32 (EngineNetVer 42 >= 41)
 	}, pcData, pcBits))
 
+	// Build & send 3a: Bind BasePlayerState.Owner = BP_GameplayPlayerController_C
+	// (matching UE 5.6 AController::InitPlayerState SpawnInfo.Owner = this) so
+	// APlayerState::GetPlayerController() (0x3047b70) resolves the local
+	// PlayerController and sub_3e69430 maps the local PlayerState to local
+	// ControllerId "0" instead of UniqueId when AQuestRunner::OnRep_PlayerFocusedQuests
+	// (0x555cf28) dispatches PlayerTrackedQuestUpdated (0x4894e48) to UIStore.
+	psOwnerRep := ue5.NewRepWriter()
+	psOwnerRep.WriteObjectGUID(ue5.RepActorOwner, pcGUID)
+	psOwnerData, psOwnerBits := psOwnerRep.Finish()
+	s.sendBunch(peer, ue5.BuildActorUpdateBunch(psCh, allocSeq(psCh), nil, psOwnerData, psOwnerBits))
+
 	// Build & send 3b: Pre-export BP_AlexCharacter_C and UInventoryManagerComponent
 	// static NetGUIDs on the already-open PlayerState channel in standalone
 	// non-partial export bunches so Hero open bunch 4 can carry UInventoryManagerComponent
