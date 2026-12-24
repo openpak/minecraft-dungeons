@@ -948,6 +948,20 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 		s.replicateRemotePlayer(peer, other)
 		s.replicateRemotePlayer(other, peer)
 	}
+
+	// Replicate active world mobs and interactive loot chests to the joining peer.
+	s.mu.Lock()
+	mobs := append([]*mobEntity(nil), s.mobs...)
+	chests := append([]*lootChestEntity(nil), s.chests...)
+	s.mu.Unlock()
+	for _, m := range mobs {
+		if !m.Despawned {
+			s.replicateMobToPeer(peer, m)
+		}
+	}
+	for _, c := range chests {
+		s.replicateChestToPeer(peer, c)
+	}
 }
 
 // replicateRemotePlayer spawns src's BasePlayerState and BP_AlexCharacter_C
@@ -1573,12 +1587,20 @@ func (s *session) handleHeroSubobjectRPC(peer *cleanPeer, blk ue5.ActorContentBl
 				s.sendBunch(peer, ue5.BuildASCClientActivateAbilitySucceedBunch(heroCh, seq, ascGUID, handle, pk))
 			}
 			switch handle {
+			case abilityHandleMeleeAttack:
+				s.handlePlayerMeleeAttack(peer, false)
+			case abilityHandleHeavyJumpAttack:
+				s.handlePlayerMeleeAttack(peer, true)
 			case abilityHandleHealthPotion:
 				s.handleHealthPotionAbility(peer)
 			case abilityHandleArtifact1, abilityHandleArtifact2, abilityHandleArtifact3:
 				s.handleArtifactAbility(peer, handle)
 			case abilityHandleRangedAttack:
 				s.handleRangedAttackAbility(peer)
+			case abilityHandleInteract:
+				s.handleInteractAbility(peer)
+			case abilityHandleReviveAlly:
+				s.handleReviveAlly(peer)
 			}
 		case ue5.RPCASCServerTryActivateAbilityWithData:
 			s.mu.Lock()
@@ -1602,12 +1624,20 @@ func (s *session) handleHeroSubobjectRPC(peer *cleanPeer, blk ue5.ActorContentBl
 				s.sendBunch(peer, ue5.BuildASCClientActivateAbilitySucceedBunch(heroCh, seq, ascGUID, handle, pk))
 			}
 			switch handle {
+			case abilityHandleMeleeAttack:
+				s.handlePlayerMeleeAttack(peer, false)
+			case abilityHandleHeavyJumpAttack:
+				s.handlePlayerMeleeAttack(peer, true)
 			case abilityHandleHealthPotion:
 				s.handleHealthPotionAbility(peer)
 			case abilityHandleArtifact1, abilityHandleArtifact2, abilityHandleArtifact3:
 				s.handleArtifactAbility(peer, handle)
 			case abilityHandleRangedAttack:
 				s.handleRangedAttackAbility(peer)
+			case abilityHandleInteract:
+				s.handleInteractAbility(peer)
+			case abilityHandleReviveAlly:
+				s.handleReviveAlly(peer)
 			}
 			if handle == abilityHandleItemEquip {
 				if ev.SessionUID == 0 {
@@ -1633,12 +1663,20 @@ func (s *session) handleHeroSubobjectRPC(peer *cleanPeer, blk ue5.ActorContentBl
 				}
 			}
 			switch handle {
+			case abilityHandleMeleeAttack:
+				s.handlePlayerMeleeAttack(peer, false)
+			case abilityHandleHeavyJumpAttack:
+				s.handlePlayerMeleeAttack(peer, true)
 			case abilityHandleHealthPotion:
 				s.handleHealthPotionAbility(peer)
 			case abilityHandleArtifact1, abilityHandleArtifact2, abilityHandleArtifact3:
 				s.handleArtifactAbility(peer, handle)
 			case abilityHandleRangedAttack:
 				s.handleRangedAttackAbility(peer)
+			case abilityHandleInteract:
+				s.handleInteractAbility(peer)
+			case abilityHandleReviveAlly:
+				s.handleReviveAlly(peer)
 			}
 			// End instant server-completed inventory abilities so the owning client
 			// clears IsActive() and can immediately re-trigger Equip/Unequip/Favourite/Seen.

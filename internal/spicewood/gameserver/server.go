@@ -505,15 +505,19 @@ type session struct {
 	once    sync.Once
 
 	// Clean-room state
-	hs         *ue5.StatelessHandshake
-	startedAt  time.Time
-	mu         sync.Mutex
-	peers      map[netip.AddrPort]*cleanPeer
-	nextSlot   int
-	sessionODT string
-	sessionFtr uint32
-	sessionTag int
-	hasCompat  bool
+	hs          *ue5.StatelessHandshake
+	startedAt   time.Time
+	mu          sync.Mutex
+	peers       map[netip.AddrPort]*cleanPeer
+	mobs        []*mobEntity
+	chests      []*lootChestEntity
+	nextMobID   uint64
+	nextChestID uint64
+	nextSlot    int
+	sessionODT  string
+	sessionFtr  uint32
+	sessionTag  int
+	hasCompat   bool
 
 	// Listen-relay state
 	hostToken string
@@ -613,7 +617,12 @@ func (s *session) snapshot() *SessionSnapshot {
 
 func (s *session) runCleanRoom() {
 	defer s.broker.ReleaseParty(s.partyID)
+	s.mu.Lock()
+	s.initWorldMobsLocked()
+	s.initWorldChestsLocked()
+	s.mu.Unlock()
 	go s.runWorldTicker()
+	go s.runPvESimulation()
 	buf := make([]byte, maxPacketSize)
 	for {
 		_ = s.conn.SetReadDeadline(time.Now().Add(s.broker.cfg.IdleTimeout))

@@ -567,10 +567,11 @@ func TestCleanRoomMultiplayerReplication(t *testing.T) {
 		t.Fatalf("alice initial spawn incomplete: gotClientRestart=%v openCh=%v", gotClientRestart, aliceOwnCh)
 	}
 
-	// Bob joins -> Bob receives his own bunches + 2 simulated-proxy bunches for Alice (ch 8,9).
+	// Bob joins -> Bob receives his own bunches + 2 simulated-proxy bunches for Alice (ch 8,9)
+	// plus initial Overworld mobs & loot chests (ch >= 10).
 	cBob, _, _ := joinPeer("prof-bob", "char-bob")
 	bobOpenCh := map[uint32]bool{}
-	for i := 0; i < 32 && len(bobOpenCh) < 6; i++ {
+	for i := 0; i < 64 && len(bobOpenCh) < 6; i++ {
 		_, bunches, err := ue5.ParseGamePacket(readUDP(t, cBob))
 		if err != nil || len(bunches) != 1 {
 			t.Fatalf("bob actor %d: bunches=%d err=%v", i, len(bunches), err)
@@ -585,19 +586,20 @@ func TestCleanRoomMultiplayerReplication(t *testing.T) {
 		}
 	}
 
-	// Alice simultaneously receives 2 simulated-proxy bunches for Bob (ch 8, 9).
-	aliceRemoteCh := map[uint32]bool{}
-	for i := 0; i < 16 && len(aliceRemoteCh) < 2; i++ {
+	// Alice simultaneously receives initial world mobs/chests (ch 8..13) AND
+	// 2 simulated-proxy channels for Bob (ch 14, 15). Some world channels may
+	// already have been observed in aliceOwnCh above.
+	for i := 0; i < 96 && len(aliceOwnCh) < 12; i++ {
 		_, bunches, err := ue5.ParseGamePacket(readUDP(t, cAlice))
 		if err != nil || len(bunches) != 1 {
 			t.Fatalf("alice remote actor %d: bunches=%d err=%v", i, len(bunches), err)
 		}
-		if bunches[0].Open && bunches[0].ChIndex >= 8 {
-			aliceRemoteCh[bunches[0].ChIndex] = true
+		if bunches[0].Open {
+			aliceOwnCh[bunches[0].ChIndex] = true
 		}
 	}
-	if !aliceRemoteCh[8] || !aliceRemoteCh[9] {
-		t.Fatalf("alice missing Bob's simulated proxy channels 8 & 9 (got %v)", aliceRemoteCh)
+	if len(aliceOwnCh) < 12 {
+		t.Fatalf("alice missing world mob/chest + Bob simulated proxy channels (got %v)", aliceOwnCh)
 	}
 
 	// Alice sends ServerMovePacked on Hero ch=7 -> Alice gets ClientAckGoodMove
@@ -629,14 +631,14 @@ func TestCleanRoomMultiplayerReplication(t *testing.T) {
 	}
 
 	// Alice should receive ClientAckGoodMove on ch=7 (skip any trailing partial
-	// chunks of Bob's simulated proxy Hero+Inventory open bunch on ch=9).
+	// chunks of world mobs/chests or Bob's simulated proxy Hero+Inventory open bunch).
 	var ackBunch *ue5.Bunch
-	for i := 0; i < 16; i++ {
+	for i := 0; i < 64; i++ {
 		_, aBunches, err := ue5.ParseGamePacket(readUDP(t, cAlice))
 		if err != nil || len(aBunches) != 1 {
 			t.Fatalf("alice read packet %d: bunches=%+v err=%v", i, aBunches, err)
 		}
-		if aBunches[0].ChIndex == 7 {
+		if aBunches[0].ChIndex == 7 && !aBunches[0].Reliable {
 			ackBunch = aBunches[0]
 			break
 		}
@@ -655,7 +657,7 @@ func TestCleanRoomMultiplayerReplication(t *testing.T) {
 
 	// Bob should receive Alice's updated ReplicatedMovement on ch=9 (Alice's simulated proxy Hero).
 	var bobMoveBunch *ue5.Bunch
-	for i := 0; i < 16; i++ {
+	for i := 0; i < 96; i++ {
 		_, bBunches, err := ue5.ParseGamePacket(readUDP(t, cBob))
 		if err != nil || len(bBunches) != 1 {
 			t.Fatalf("bob read packet %d: bunches=%+v err=%v", i, bBunches, err)

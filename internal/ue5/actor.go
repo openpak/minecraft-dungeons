@@ -88,6 +88,10 @@ const (
 	MoveModeFlying     uint8 = 5
 	MoveModeCustom     uint8 = 6
 
+	// ALootActor (inherits ADungeonsActor -> AActor 1..15; ASC=16, TypeComponent=17,
+	// bLootUnlocked=18 triggers OnRep_ActivatedLoot).
+	RepLootActorUnlocked uint32 = 18
+
 	// UActorComponent (handles 1..2; bIsActive=1, bReplicates=2 sorted by offset 0xb8 + name).
 	RepComponentIsActive   uint32 = 1
 	RepComponentReplicates uint32 = 2
@@ -2165,6 +2169,21 @@ func BuildActorOpenWithDynamicSubobjectDeltaBunch(chIndex, chSeq uint32, exports
 		ChName:               "Actor",
 		Data:                 w.Bytes(),
 		DataBits:             w.NumBits(),
+	}
+}
+
+// BuildActorCloseBunch builds a reliable ActorChannel close bunch
+// (EChannelCloseReason::Destroyed = 0) so clients despawn a destroyed actor
+// such as a defeated mob or respawning chest cleanly.
+func BuildActorCloseBunch(chIndex, chSeq uint32) *Bunch {
+	return &Bunch{
+		Control:     true,
+		Close:       true,
+		CloseReason: 0, // EChannelCloseReason::Destroyed
+		Reliable:    true,
+		ChIndex:     chIndex,
+		ChSequence:  chSeq,
+		ChName:      "Actor",
 	}
 }
 

@@ -323,9 +323,16 @@ func (s *session) sendInitialHeroAttributes(peer *cleanPeer) {
 
 	hData, hBits := buildATRHealthRep(hp, maxHP, potCur, potMax)
 	sData, sBits := buildATRSoulRep(souls, maxSouls)
-	xData, xBits := buildATRXPRep(xp, lvl, ep)
+	// Seed Level=0 and Ammo=0 in the initial pre-HUD spawn bunch so the
+	// post-transition syncHeroXP/syncHeroArrows calls always produce a changed
+	// value delta and trigger UE 5.6 OnRep_Level / OnRep_RangedAttackAmmoCount
+	// after SWUI HUD listeners finish binding.
+	xData, xBits := buildATRXPRep(0, 0, ep)
 	cData, cBits := buildATRCurrencyRep(emeralds, spring)
-	rData, rBits := buildATRRangedRep(ammo, maxAmmo)
+	rData, rBits := buildATRRangedRep(0, maxAmmo)
+	_ = xp
+	_ = lvl
+	_ = ammo
 	mData, mBits := buildATRMovementRep()
 	mlData, mlBits := buildATRMeleeRep()
 	ipData, ipBits := buildATRItemPowerRep(inv)
@@ -594,18 +601,24 @@ func (s *session) handleArtifactAbility(peer *cleanPeer, handle int32) {
 	for _, hp := range healedPeers {
 		s.syncHeroHealth(hp)
 	}
+	if artTag != "SW.Item.Artifact.TotemOfRegeneration" {
+		s.applyArtifactCombat(peer, artTag, casterPos)
+	}
 	s.saveHeroStateAsync(peer)
 }
 
-// handleRangedAttackAbility consumes one arrow on ranged shot.
+// handleRangedAttackAbility consumes one arrow and evaluates ranged hit detection.
 func (s *session) handleRangedAttackAbility(peer *cleanPeer) {
 	s.mu.Lock()
-	if peer.heroArrows > 0 {
-		peer.heroArrows--
+	if peer.heroArrows <= 0 {
+		s.mu.Unlock()
+		return
 	}
+	peer.heroArrows--
 	arrows := peer.heroArrows
 	s.mu.Unlock()
 	s.broker.log.Debug("spicewood GA_PlayerRangedAttack applied",
 		"party", s.partyID, "arrowsLeft", arrows)
 	s.syncHeroArrows(peer)
+	s.handlePlayerRangedCombat(peer)
 }
