@@ -201,11 +201,15 @@ func (s *session) initWorldChestsLocked() {
 	s.addLootPropLocked(lootKindSpringStonePot, "SW.Area.Camp", ue5.Vec3{X: cx - 180, Y: cy - 260, Z: cz})
 }
 
-// replicateChestToPeer spawns chest/pot as an ALootActor on peer and binds its
-// ASC subobject (0x94cbf38) so interaction and OnRep_ActivatedLoot work natively.
+// replicateChestToPeer spawns chest/pot as an ASWASCActor / ASWASCChestActor on
+// peer with its ASWASCActor::OnActorChannelOpen tail (0x458fc38: FName TypeTag
+// + uint64(0) + int32(0)) and binds its AbilitySystemComponent subobject
+// (0x90efd38). Neither ASWASCActor nor ASWASCChestActor defines ALootActor's
+// RepLootActorUnlocked (handle 18), so only base AActor Role/RemoteRole are
+// sent on Open=1 and opened/smashed props despawn cleanly via CloseBunch.
 func (s *session) replicateChestToPeer(peer *cleanPeer, chest *lootChestEntity) {
 	s.mu.Lock()
-	if !peer.worldSpawned {
+	if !peer.worldSpawned || chest.Opened {
 		s.mu.Unlock()
 		return
 	}
@@ -222,31 +226,33 @@ func (s *session) replicateChestToPeer(peer *cleanPeer, chest *lootChestEntity) 
 	seq := peer.nextChSeqLocked(ch)
 	ascSeq := peer.nextChSeqLocked(ch)
 	pos := chest.Pos
-	opened := chest.Opened
+	typeTag := chest.TypeTag
 	actorGUID := chest.ActorGUID
 	ascGUID := chest.ASCGUID
 	cdoGUID := chest.CDOGUID
 	s.mu.Unlock()
 
+	tailData, tailBits := ue5.BuildDungeonsCharacterChannelOpenTail(typeTag)
 	rw := ue5.NewRepWriter()
 	rw.WriteRole(ue5.RepActorRemoteRole, ue5.RoleSimulatedProxy)
 	rw.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
-	rw.WriteBool(ue5.RepLootActorUnlocked, opened)
 	repData, repBits := rw.Finish()
 
 	s.sendBunch(peer, ue5.BuildActorOpenBunch(ch, seq, exports, ue5.NewActorParams{
-		ActorGUID:     actorGUID,
-		ArchetypeGUID: cdoGUID,
-		LevelGUID:     0,
-		HasLocation:   true,
-		Location:      pos,
+		ActorGUID:           actorGUID,
+		ArchetypeGUID:       cdoGUID,
+		LevelGUID:           0,
+		HasLocation:         true,
+		Location:            pos,
+		ChannelOpenTail:     tailData,
+		ChannelOpenTailBits: tailBits,
 	}, repData, repBits))
 
-	// Bind ALootActor's ASC subobject so GameplayCues and interaction checks resolve cleanly.
+	// Bind ASWASCActor's AbilitySystemComponent subobject (0x90efd38).
 	ascExports := []ue5.NetGUIDExport{{
 		GUID:      ascGUID,
 		OuterGUID: actorGUID,
-		Path:      "ASC",
+		Path:      "AbilitySystemComponent",
 	}}
 	ascRep := ue5.NewRepWriter()
 	ascRep.WriteObjectGUID(ue5.RepASCOwnerActor, actorGUID)
@@ -260,30 +266,38 @@ func (s *session) broadcastChestState(chest *lootChestEntity) {
 	s.mu.Lock()
 	actorGUID := chest.ActorGUID
 	opened := chest.Opened
-	type target struct {
-		p   *cleanPeer
-		ch  uint32
-		seq uint32
-	}
-	var targets []target
-	for _, p := range s.peers {
-		if !p.worldSpawned {
-			continue
+	areaTag := chest.AreaTag
+	if opened {
+		type target struct {
+			p   *cleanPeer
+			ch  uint32
+			seq uint32
 		}
-		if ch, ok := p.actorChByGUID[actorGUID]; ok {
-			targets = append(targets, target{p: p, ch: ch, seq: p.nextChSeqLocked(ch)})
+		var targets []target
+		for _, p := range s.peers {
+			if ch, ok := p.actorChByGUID[actorGUID]; ok {
+				seq := p.nextChSeqLocked(ch)
+				delete(p.actorChByGUID, actorGUID)
+				delete(p.actorGUIDByCh, ch)
+				targets = append(targets, target{p: p, ch: ch, seq: seq})
+			}
+		}
+		s.mu.Unlock()
+		for _, t := range targets {
+			s.sendBunch(t.p, ue5.BuildActorCloseBunch(t.ch, t.seq))
+		}
+		return
+	}
+	peers := make([]*cleanPeer, 0, len(s.peers))
+	for _, p := range s.peers {
+		if p.worldSpawned && (p.activeAreaTag == "" || areaTag == "" || p.activeAreaTag == areaTag) {
+			peers = append(peers, p)
 		}
 	}
 	s.mu.Unlock()
 
-	if len(targets) == 0 {
-		return
-	}
-	rw := ue5.NewRepWriter()
-	rw.WriteBool(ue5.RepLootActorUnlocked, opened)
-	repData, repBits := rw.Finish()
-	for _, t := range targets {
-		s.sendBunch(t.p, ue5.BuildActorUpdateBunch(t.ch, t.seq, nil, repData, repBits))
+	for _, p := range peers {
+		s.replicateChestToPeer(p, chest)
 	}
 }
 

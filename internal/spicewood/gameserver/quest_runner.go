@@ -14,16 +14,16 @@ const (
 	// (strictly disjoint from per-player hero/inv GUIDs 4..260 and mob/chest/NPC GUIDs >= 4000).
 	guidQuestRunner uint64 = 3000
 
-	// Total quests and post-order goal/task nodes loaded by AQuestRunner::BeginPlay
-	// (0x5553774 -> sub_48a59b0 -> sub_41a9ee0 with bIncludeGameFeatures=1):
-	//   - DT_QuestLibraries.json:    44 quests, 926 tasks (ReleaseToggle="")
-	//   - DT_R3QuestLibraries.json:   6 quests, 147 tasks (ReleaseToggle="R3", active on Switch v1.2.2.0)
-	// Combined = 50 unique quests and 1073 unique post-order goal/task nodes.
-	// Both ReplicatedQuests.Items.Num()==50 (+0x4d0) AND ReplicatedTasks.Items.Num()==1073
-	// (+0x820 - +0x84c) must be reached before AQuestRunner::OnAllReplicated (0x5557660)
-	// unlocks UQuestRunnerProxySubsystem and populates the live Switch HUD quest tracker.
-	totalQuestLibraryQuests = 50
-	totalQuestLibraryTasks  = 1073
+	// Total quests and post-order goal/task nodes active in AQuestRunner::BeginPlay
+	// (0x5553774 -> sub_48a59b0 -> g_9a3b148[v21->ReleaseToggle] != 0) on Switch
+	// v1.2.2.0 base + update (ReleaseToggle="" -> 0x41 AlwaysOn; DT_R3QuestLibraries
+	// is gated on ReleaseToggle="R3" / SW.Product.DLC1 which is off by default):
+	//   - DT_QuestLibraries.json: 44 unique quests, 926 unique post-order goal/task nodes.
+	// Both ReplicatedQuests.Items.Num()==44 (+0x4d0) AND ReplicatedTasks.Items.Num()==926
+	// (+0x820 - +0x84c) must match exactly for AQuestRunner::OnAllReplicated (0x5557660)
+	// to fire and populate the live Switch HUD quest tracker.
+	totalQuestLibraryQuests = 44
+	totalQuestLibraryTasks  = 926
 )
 
 func init() {
@@ -68,7 +68,7 @@ func (s *session) spawnQuestRunnerOnPeer(peer *cleanPeer) {
 	// Do NOT include PlayerFocusedQuests inside the Open=1 bunch:
 	// OnRep_PlayerFocusedQuests (0x5557830) invokes FocusQuest (0x555ad00) and
 	// unconditionally sets bHasAppliedInitialFocus (+0x940 = 1) afterward. If it
-	// fires before ReplicatedQuests (50) and ReplicatedTasks (1073) complete,
+	// fires before ReplicatedQuests (44) and ReplicatedTasks (926) complete,
 	// FocusQuest aborts early because IsAllReplicated (+0x9c8) is still 0, yet
 	// +0x940 becomes 1 and permanently locks out FocusQuest on OnAllReplicated.
 	// Attach the 2 archetype NetGUID exports inline so ReceiveNetGUIDBunch runs
@@ -213,11 +213,10 @@ func (s *session) buildQuestReplicationLocked() ([]ue5.QuestReplicationEntry, []
 		}
 	}
 
-	// Populate all 50 quests (0..49) and all 1073 post-order goal/task nodes
-	// (0..1072) across DT_QuestLibraries.json + DT_R3QuestLibraries.json so
-	// AQuestRunner::BeginPlay (0x5553774) and CheckTasksReplicated (0x55545d0)
-	// both succeed and call OnAllReplicated (0x5557660) to populate the live
-	// Switch HUD quest tracker.
+	// Populate all 44 base DT_QuestLibraries.json quests (0..43) and all 926
+	// post-order goal/task nodes (0..925) so AQuestRunner::BeginPlay (0x5553774)
+	// and CheckTasksReplicated (0x55545d0) both succeed and call OnAllReplicated
+	// (0x5557660) to populate the live Switch HUD quest tracker.
 	qEntries := make([]ue5.QuestReplicationEntry, totalQuestLibraryQuests)
 	for i := 0; i < totalQuestLibraryQuests; i++ {
 		qEntries[i] = ue5.QuestReplicationEntry{
