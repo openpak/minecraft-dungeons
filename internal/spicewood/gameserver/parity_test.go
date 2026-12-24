@@ -139,7 +139,7 @@ func TestPhase5QuestRunnerNPCsGroundDropsProjectilesAndBossPhases(t *testing.T) 
 	}
 }
 
-func TestQuestRunnerReplicatesAll44QuestsAnd926Tasks(t *testing.T) {
+func TestQuestRunnerReplicatesAll50QuestsAnd1073Tasks(t *testing.T) {
 	s, p1, _ := newTestPvESession(t)
 	s.mu.Lock()
 	p1.playerStateGUID = 4
@@ -166,7 +166,7 @@ func TestQuestRunnerReplicatesAll44QuestsAnd926Tasks(t *testing.T) {
 	if tEntries[214].TaskIdIndex != 214 || tEntries[214].State != ue5.QuestTaskStateActive || tEntries[214].CompletedTaskCount != 2 {
 		t.Fatalf("expected CA00_K01 (post-order index 214) Active with progress=2, got %+v", tEntries[214])
 	}
-	// Verify the 926-task CustomDelta payload splits cleanly and fits well under
+	// Verify the 1073-task CustomDelta payload splits cleanly and fits well under
 	// UE 5.6 NetMaxConstructedPartialBunchSizeBytes (65536 bytes).
 	payload, bits := ue5.BuildTaskReplicationDeltaPayload(1, tEntries)
 	if len(payload) >= 65536 {
@@ -178,7 +178,7 @@ func TestQuestRunnerReplicatesAll44QuestsAnd926Tasks(t *testing.T) {
 	}
 	parts := ue5.SplitBunch(b, maxBunchPayloadBits)
 	if len(parts) < 2 {
-		t.Fatalf("expected 926-task delta to split across multiple partial bunches, got %d", len(parts))
+		t.Fatalf("expected 1073-task delta to split across multiple partial bunches, got %d", len(parts))
 	}
 }
 

@@ -19,15 +19,18 @@ const (
 	guidQuestRunner uint64 = 3000
 
 	// Total quests and post-order goal/task nodes active in AQuestRunner::BeginPlay
-	// (0x5553774 -> sub_48a59b0 -> g_9a3b148[v21->ReleaseToggle] != 0) on Switch
-	// v1.2.2.0 base + update (ReleaseToggle="" -> 0x41 AlwaysOn; DT_R3QuestLibraries
-	// is gated on ReleaseToggle="R3" / SW.Product.DLC1 which is off by default):
-	//   - DT_QuestLibraries.json: 44 unique quests, 926 unique post-order goal/task nodes.
-	// Both ReplicatedQuests.Items.Num()==44 (+0x4d0) AND ReplicatedTasks.Items.Num()==926
+	// (0x5553774 -> sub_48a59b0 -> sub_48a5860 -> sub_41a9ee0 -> g_9a3b148[ReleaseToggle] != 0)
+	// on Switch v1.2.2.0 (FeatureToggles.json profile "R3" with RequiredReleaseToggle="R3"
+	// enables EFeature::R3 = 0x3f, and sub_48a59b0 passes bMergeGameFeaturePlugins=1 so
+	// sub_41a9ee0 merges Plugins/GameFeatures/R3/.../DT_R3QuestLibraries.json after base):
+	//   - DT_QuestLibraries.json (10 libraries, ReleaseToggle="" -> 0x41 AlwaysOn): 44 quests, 926 tasks
+	//   - DT_R3QuestLibraries.json (2 libraries, ReleaseToggle="R3" -> 0x3f): 6 quests, 147 tasks
+	//   - Combined: 50 unique quests (0..49), 1073 unique post-order goal/task nodes (0..1072).
+	// Both ReplicatedQuests.Items.Num()==50 (+0x4d0) AND ReplicatedTasks.Items.Num()==1073
 	// (+0x820 - +0x84c) must match exactly for AQuestRunner::OnAllReplicated (0x5557660)
 	// to fire and populate the live Switch HUD quest tracker.
-	totalQuestLibraryQuests = 44
-	totalQuestLibraryTasks  = 926
+	totalQuestLibraryQuests = 50
+	totalQuestLibraryTasks  = 1073
 )
 
 func init() {
@@ -68,7 +71,7 @@ func (s *session) spawnQuestRunnerOnPeer(peer *cleanPeer) {
 	// Do NOT include PlayerFocusedQuests inside the Open=1 bunch:
 	// OnRep_PlayerFocusedQuests (0x5557830) invokes FocusQuest (0x555ad00) and
 	// unconditionally sets bHasAppliedInitialFocus (+0x940 = 1) afterward. If it
-	// fires before ReplicatedQuests (44) and ReplicatedTasks (926) complete,
+	// fires before ReplicatedQuests (50) and ReplicatedTasks (1073) complete,
 	// FocusQuest aborts early because IsAllReplicated (+0x9c8) is still 0, yet
 	// +0x940 becomes 1 and permanently locks out FocusQuest on OnAllReplicated.
 	// Attach the 2 archetype NetGUID exports inline so ReceiveNetGUIDBunch runs
@@ -84,7 +87,7 @@ func (s *session) spawnQuestRunnerOnPeer(peer *cleanPeer) {
 	}, repData, repBits))
 
 	// Allocate ChSequence immediately before each sendBunch so multi-part
-	// SplitBunch calls on the 926-task FastArray delta advance chOutSeq cleanly.
+	// SplitBunch calls on the 1073-task FastArray delta advance chOutSeq cleanly.
 	if len(qEntries) > 0 {
 		s.mu.Lock()
 		qSeq := peer.nextChSeqLocked(qrCh)
@@ -237,10 +240,11 @@ func (s *session) buildQuestReplicationLocked() ([]ue5.QuestReplicationEntry, []
 		return out
 	}
 
-	// Populate all 44 base DT_QuestLibraries.json quests (0..43) and all 926
-	// post-order goal/task nodes (0..925) so AQuestRunner::BeginPlay (0x5553774)
-	// and CheckTasksReplicated (0x55545d0) both succeed and call OnAllReplicated
-	// (0x5557660) to populate the live Switch HUD quest tracker.
+	// Populate all 50 active quests (44 base DT_QuestLibraries.json + 6 R3
+	// DT_R3QuestLibraries.json, indices 0..49) and all 1073 post-order goal/task
+	// nodes (0..1072) so AQuestRunner::BeginPlay (0x5553774) and CheckTasksReplicated
+	// (0x55545d0) both succeed and call OnAllReplicated (0x5557660) to populate the
+	// live Switch HUD quest tracker.
 	qEntries := make([]ue5.QuestReplicationEntry, totalQuestLibraryQuests)
 	for i := 0; i < totalQuestLibraryQuests; i++ {
 		qEntries[i] = ue5.QuestReplicationEntry{
@@ -289,6 +293,9 @@ func (s *session) buildQuestReplicationLocked() ([]ue5.QuestReplicationEntry, []
 		if taskState != ue5.QuestTaskStateNotSet {
 			if int(q.RootTaskIndex) < len(tEntries) {
 				tEntries[q.RootTaskIndex].State = taskState
+			}
+			if q.SubGoalIndex > 0 && int(q.SubGoalIndex) < len(tEntries) {
+				tEntries[q.SubGoalIndex].State = taskState
 			}
 			if int(q.TaskIndex) < len(tEntries) {
 				tEntries[q.TaskIndex].State = taskState

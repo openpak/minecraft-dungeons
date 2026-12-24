@@ -6,8 +6,9 @@ import (
 
 type questDefinition struct {
 	ID            string // Retail DT_QuestLibraries.json id (e.g. "CA00", "CA01", "CA02")
-	LibraryIndex  uint8  // 0-based index in QuestDataCache::QuestIds (+0x908, 44 quests: CA01=0, CA02=1, CA00=8)
-	RootTaskIndex uint16 // Post-order index of root Sequence01 node in QuestDataCache::TaskIds (+0x918, 926 nodes)
+	LibraryIndex  uint8  // 0-based index in QuestDataCache::QuestIds (+0x908, 50 quests: 44 base + 6 R3; CA01=0, CA02=1, CA00=8)
+	RootTaskIndex uint16 // Post-order index of root Sequence01 node in QuestDataCache::TaskIds (+0x918, 1073 nodes)
+	SubGoalIndex  uint16 // Optional intermediate parent Sequence/Standard node between RootTaskIndex and TaskIndex
 	TaskIndex     uint16 // Post-order index of primary UI-visible subgoal task in QuestDataCache::TaskIds (+0x918)
 	Title         string
 	AreaTag       string
@@ -21,10 +22,10 @@ type questDefinition struct {
 }
 
 // worldQuests maps our authoritative progression chain to real Switch v1.2.2.0
-// DT_QuestLibraries.json quest IDs and verified post-order TaskIds indices
-// (sub_48a4420 + sub_48a3040 + sub_48a2210: 44 quests, 926 nodes, children
-// appended before parent) with localized QuestTrackerLabels.csv entries so
-// BP_QuestRunner_C displays authentic titles and progress on the Switch HUD.
+// DT_QuestLibraries.json + DT_R3QuestLibraries.json quest IDs and verified
+// post-order TaskIds indices (sub_48a4420 + sub_48a3040 + sub_48a2210: 50 quests,
+// 1073 nodes, children appended before parent) with localized QuestTrackerLabels.csv
+// entries so AQuestRunner displays authentic titles and progress on the Switch HUD.
 var worldQuests = []questDefinition{
 	{
 		ID: "CA00", LibraryIndex: 8, RootTaskIndex: 244, TaskIndex: 214, Title: "Escape from Squid Coast",
@@ -42,7 +43,7 @@ var worldQuests = []questDefinition{
 		XPReward: 160, EmeraldReward: 85, SpringReward: 4, DropRare: true,
 	},
 	{
-		ID: "PLa2_S15_A", LibraryIndex: 32, RootTaskIndex: 746, TaskIndex: 734, Title: "Recycling Your Monstrosity",
+		ID: "PLa2_S15_A", LibraryIndex: 32, RootTaskIndex: 746, SubGoalIndex: 736, TaskIndex: 734, Title: "Recycling Your Monstrosity",
 		AreaTag: "SW.Area.Plains.A2", TargetKills: 4,
 		XPReward: 180, EmeraldReward: 100, SpringReward: 5, DropRare: true,
 	},
