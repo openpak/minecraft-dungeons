@@ -420,6 +420,7 @@ type cleanPeer struct {
 	outSeq              uint16
 	inSeq               uint16
 	inHistory           uint64
+	outReliable         []*reliableOutEntry
 	initOutChSeq        uint32
 	chOutSeq            map[uint32]uint32
 	chInSeq             map[uint32]uint32
@@ -759,6 +760,7 @@ func (s *session) handleCleanRoomPacket(addr netip.AddrPort, raw []byte) {
 			peer.inHistory |= uint64(1) << uint(back)
 		}
 	}
+	peer.processPacketAckLocked(hdr.AckedSeq, hdr.History, hdr.HistWords)
 	peer.lastSeen = time.Now()
 	s.mu.Unlock()
 

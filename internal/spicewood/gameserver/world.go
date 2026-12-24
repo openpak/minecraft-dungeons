@@ -702,8 +702,9 @@ func (s *session) sendBunch(peer *cleanPeer, b *ue5.Bunch) {
 	}
 	for idx, part := range parts {
 		if idx > 0 {
-			time.Sleep(2 * time.Millisecond)
+			time.Sleep(4 * time.Millisecond)
 		}
+		now := time.Now()
 		s.mu.Lock()
 		peer.outSeq = (peer.outSeq + 1) & ue5.PacketSeqMask
 		seq := peer.outSeq
@@ -714,6 +715,9 @@ func (s *session) sendBunch(peer *cleanPeer, b *ue5.Bunch) {
 		}
 		sessID := peer.sessionID
 		clientID := peer.clientID
+		if part.Reliable {
+			peer.enqueueReliableLocked(part, seq, now)
+		}
 		s.mu.Unlock()
 
 		raw := ue5.MarshalGamePacket(ue5.PacketHeader{

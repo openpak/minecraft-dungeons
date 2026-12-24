@@ -208,3 +208,55 @@ func TestNetGUIDExportsNeverSplit(t *testing.T) {
 		i = end
 	}
 }
+
+func TestReliableAckAndNakRetransmission(t *testing.T) {
+	s, p1, _ := newTestPvESession(t)
+	now := time.Now()
+	b1 := &ue5.Bunch{Reliable: true, ChIndex: 9, ChSequence: 100, ChName: "Actor", Data: []byte{0xaa}, DataBits: 8}
+	b2 := &ue5.Bunch{Reliable: true, ChIndex: 9, ChSequence: 101, ChName: "Actor", Data: []byte{0xbb}, DataBits: 8}
+	b3 := &ue5.Bunch{Reliable: true, ChIndex: 9, ChSequence: 102, ChName: "Actor", Data: []byte{0xcc}, DataBits: 8}
+
+	s.mu.Lock()
+	p1.outSeq = 12
+	p1.lastSeen = now
+	p1.enqueueReliableLocked(b1, 10, now)
+	p1.enqueueReliableLocked(b2, 11, now)
+	p1.enqueueReliableLocked(b3, 12, now)
+	// Peer received seq 10 and seq 12, but missed seq 11 (AckedSeq=12, History=0b101 = 5).
+	p1.processPacketAckLocked(12, 0b101, 1)
+	pendingAfterSelective := len(p1.outReliable)
+	var chSeqAfterSelective uint32
+	var nakedAfterSelective bool
+	if pendingAfterSelective > 0 {
+		chSeqAfterSelective = p1.outReliable[0].part.ChSequence
+		nakedAfterSelective = p1.outReliable[0].naked
+	}
+	s.mu.Unlock()
+	if pendingAfterSelective != 1 || chSeqAfterSelective != 101 {
+		t.Fatalf("expected only chSeq=101 pending after selective ACK, got %d entries (chSeq=%d)", pendingAfterSelective, chSeqAfterSelective)
+	}
+	if !nakedAfterSelective {
+		t.Fatal("expected missing seq 11 to be marked naked")
+	}
+
+	// After NAK min interval (120ms), tickReliableRetransmit must resend chSeq=101 with a new packet Seq.
+	s.tickReliableRetransmit(now.Add(150 * time.Millisecond))
+	s.mu.Lock()
+	pendingAfterRetx := len(p1.outReliable)
+	var retriesAfterRetx int
+	var lastSeqAfterRetx uint16
+	if pendingAfterRetx > 0 {
+		retriesAfterRetx = p1.outReliable[0].retries
+		lastSeqAfterRetx = p1.outReliable[0].lastSeq
+	}
+	// ACK of seq 13 retires the retransmitted entry cleanly.
+	p1.processPacketAckLocked(13, 0b1, 1)
+	pendingFinal := len(p1.outReliable)
+	s.mu.Unlock()
+	if pendingAfterRetx != 1 || retriesAfterRetx != 1 || lastSeqAfterRetx != 13 {
+		t.Fatalf("expected chSeq=101 retransmitted at seq=13, got pending=%d retries=%d lastSeq=%d", pendingAfterRetx, retriesAfterRetx, lastSeqAfterRetx)
+	}
+	if pendingFinal != 0 {
+		t.Fatalf("expected queue empty after ACK of retransmitted seq 13, got %d", pendingFinal)
+	}
+}

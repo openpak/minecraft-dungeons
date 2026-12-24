@@ -26,6 +26,7 @@ func (s *session) runPvESimulation() {
 		case <-s.stopCh:
 			return
 		case now := <-ticker.C:
+			s.tickReliableRetransmit(now)
 			s.stepPvE(now)
 		}
 	}
