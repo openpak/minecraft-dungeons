@@ -1068,6 +1068,29 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 		"party", s.partyID, "user", uid, "name", name, "playerId", playerID,
 		"gsCh", gsCh, "psCh", psCh, "pcCh", pcCh, "heroCh", heroCh, "ascGUID", heroASCGUID)
 
+	// Pre-export all mob & chest Blueprint package+CDO NetGUIDs on gsCh right
+	// at spawn (t=0) so UE 5.6 FNetGUIDCache::GetObjectFromNetGUID (0x2eb4100 ->
+	// StartAsyncLoadingPackage 0x2ebb6b0) finishes async-loading them from .ucas
+	// during the Overworld loading screen — long before ensureWorldEntitiesSpawned
+	// opens their ActorChannels once terrain collision settles.
+	s.mu.Lock()
+	worldAssetExports := peer.collectExportsLocked(
+		guidClassATRHealth,
+		guidPkgWoodenChest, guidCDOWoodenChest,
+		guidPkgFancyChest, guidCDOFancyChest,
+		guidPkgMobZombie, guidCDOMobZombie,
+		guidPkgMobSkeleton, guidCDOMobSkeleton,
+		guidPkgMobSpider, guidCDOMobSpider,
+		guidPkgMobCreeper, guidCDOMobCreeper,
+		guidPkgMobSlime, guidCDOMobSlime,
+		guidPkgMobVanguard, guidCDOMobVanguard,
+		guidPkgMobGeomancer, guidCDOMobGeomancer,
+	)
+	s.mu.Unlock()
+	if len(worldAssetExports) > 0 {
+		s.sendNetGUIDExports(peer, gsCh, worldAssetExports)
+	}
+
 	// Cross-replicate simulated proxies between existing party members and this peer.
 	for _, other := range others {
 		s.replicateRemotePlayer(peer, other)
@@ -1093,8 +1116,11 @@ func (s *session) ensureWorldEntitiesSpawned(peer *cleanPeer) {
 		area = "SW.Area.Camp"
 	}
 	s.ensureAreaPopulatedLocked(area)
+	uid := peer.primaryUserID
 	s.mu.Unlock()
 	s.replicateAreaEntitiesToPeer(peer, area)
+	s.broker.log.Info("spicewood world mobs & chests spawned on streamed terrain",
+		"party", s.partyID, "user", uid, "area", area)
 }
 
 // replicateRemotePlayer spawns src's BasePlayerState and BP_AlexCharacter_C
@@ -1413,8 +1439,9 @@ func (s *session) pulseInputUnlock(peer *cleanPeer) {
 		s.broker.log.Info("spicewood post-transition input unlock + inventory/abilities/attributes re-sync completed",
 			"party", s.partyID, "user", uid, "heroCh", ch, "ascGUID", ascGUID, "invGUID", invGUID)
 
-		// Fallback: ensure world mobs & chests spawn after the terrain-stream hold window.
-		time.AfterFunc(terrainStreamHoldWindow+500*time.Millisecond, func() {
+		// Fallback: ensure world mobs & chests spawn if ServerMovePacked hasn't
+		// already triggered them after the Hero lands on streamed terrain.
+		time.AfterFunc(20*time.Second, func() {
 			select {
 			case <-s.stopCh:
 				return
@@ -1572,9 +1599,14 @@ func (s *session) handleServerMovePacked(peer *cleanPeer, rpc ue5.ActorRPC) {
 	uid := peer.primaryUserID
 	safePos := peer.initialSpawnPos
 	holdingForTerrain := peer.levelsVisSeen && now.Sub(peer.levelsVisAt) < terrainStreamHoldWindow
-	fellIntoVoid := mv.Location.Z < voidThresholdForArea(peer.activeAreaTag)
+	voidZ := voidThresholdForArea(peer.activeAreaTag)
+	fellIntoVoid := mv.Location.Z < voidZ
 	leavingHold := !holdingForTerrain && mv.MovementMode == ue5.MoveModeFlying
-	spawnEntitiesNow := !holdingForTerrain && peer.levelsVisSeen && !peer.worldEntitiesSpawned
+	// Wait until the Hero has actually landed on streamed terrain (MoveModeWalking
+	// above voidZ) before spawning world mobs & chests so enemy capsules never
+	// fall through unloaded World Partition floor cells.
+	spawnEntitiesNow := !holdingForTerrain && peer.levelsVisSeen && !peer.worldEntitiesSpawned &&
+		mv.MovementMode == ue5.MoveModeWalking && mv.Location.Z > voidZ+100
 
 	var correctMode uint8
 	needCorrection := false

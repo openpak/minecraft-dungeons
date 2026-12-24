@@ -452,7 +452,7 @@ func (s *Store) LatestCharacterWithOpenpakState(ctx context.Context, accountID s
 	var c Character
 	var rawLoadout, rawData []byte
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, account_id, char_type, player_type, skin, is_primary, loadout, character_data, created_at, updated_at
+		SELECT id, account_id, character_type, player_type, skin, is_primary, loadout, character_data, created_at, updated_at
 		FROM spicewood.characters
 		WHERE account_id = $1 AND character_data ? 'openpakState'
 		ORDER BY updated_at DESC
