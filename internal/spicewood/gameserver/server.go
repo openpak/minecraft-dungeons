@@ -92,6 +92,9 @@ type Config struct {
 	PartyLookup func(partyID string) *spicewood.Party
 	// CharacterLookup resolves a player's cloud character during Login.
 	CharacterLookup func(ctx context.Context, characterID string) (*spicewood.Character, error)
+	// AccountLatestStateLookup falls back to the account's most recently saved
+	// openpakState when the client creates a fresh online character ID on reboot.
+	AccountLatestStateLookup func(ctx context.Context, accountID string) (*spicewood.Character, error)
 	// CharacterDataSave persists updated character_data JSON (inventory, currencies,
 	// XP/level, quest progress) across sessions.
 	CharacterDataSave func(ctx context.Context, characterID string, data []byte) error
@@ -464,20 +467,23 @@ type cleanPeer struct {
 	heroMaxArrows       float32
 	heroDowned          bool
 	heroDownedAt        time.Time
-	activeAreaTag       string
-	activeQuestID       string
-	completedQuests     []string
-	initialSpawnPos     ue5.Vec3
-	spawnPos            ue5.Vec3
-	heroRot             ue5.Rotator
-	heroVel             ue5.Vec3
-	heroMoveMode        uint8
-	moveCount           uint64
-	lastMoveTS          float32
-	lastMoveBroadcast   time.Time
-	levelsVisSeen       bool
-	levelsVisAt         time.Time
+	activeAreaTag                 string
+	lastWildAreaTag               string
+	activeQuestID                 string
+	completedQuests               []string
+	questKills                    map[string]int
+	initialSpawnPos               ue5.Vec3
+	spawnPos                      ue5.Vec3
+	heroRot                       ue5.Rotator
+	heroVel                       ue5.Vec3
+	heroMoveMode                  uint8
+	moveCount                     uint64
+	lastMoveTS                    float32
+	lastMoveBroadcast             time.Time
+	levelsVisSeen                 bool
+	levelsVisAt                   time.Time
 	worldSpawned                  bool
+	worldEntitiesSpawned          bool
 	possessedAcked                bool
 	transitionDismissed           bool
 	inputUnlockedAfterPossess     bool

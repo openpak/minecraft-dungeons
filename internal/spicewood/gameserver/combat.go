@@ -511,4 +511,5 @@ func (s *session) onMobKilled(killer *cleanPeer, mob *mobEntity) {
 	if killer != nil && droppedItem != "" {
 		s.sendInventorySync(killer)
 	}
+	s.onQuestMobKilled(rewarded, mob)
 }

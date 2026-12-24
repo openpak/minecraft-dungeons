@@ -419,6 +419,60 @@ func (s *Store) SaveCharacterData(ctx context.Context, charID string, data json.
 	return nil
 }
 
+// LatestCharacterWithOpenpakState returns the most recently updated character
+// for accountID that carries persisted openpakState inside character_data.
+// This ensures seamless inventory/currency/level persistence even when the
+// Switch client creates a fresh online character ID after a cold reboot.
+func (s *Store) LatestCharacterWithOpenpakState(ctx context.Context, accountID string) (*Character, error) {
+	if accountID == "" {
+		return nil, ErrNotFound
+	}
+	if s.pool == nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		var best *Character
+		for _, c := range s.chars {
+			if c.AccountID != accountID || len(c.CharacterData) == 0 {
+				continue
+			}
+			var root map[string]json.RawMessage
+			if json.Unmarshal(c.CharacterData, &root) != nil || len(root["openpakState"]) == 0 {
+				continue
+			}
+			if best == nil || c.UpdatedAt.After(best.UpdatedAt) {
+				cp := *c
+				best = &cp
+			}
+		}
+		if best == nil {
+			return nil, ErrNotFound
+		}
+		return best, nil
+	}
+	var c Character
+	var rawLoadout, rawData []byte
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, account_id, char_type, player_type, skin, is_primary, loadout, character_data, created_at, updated_at
+		FROM spicewood.characters
+		WHERE account_id = $1 AND character_data ? 'openpakState'
+		ORDER BY updated_at DESC
+		LIMIT 1
+	`, accountID).Scan(
+		&c.ID, &c.AccountID, &c.Type, &c.PlayerType, &c.Skin, &c.IsPrimary,
+		&rawLoadout, &rawData, &c.CreatedAt, &c.UpdatedAt,
+	)
+	if err != nil {
+		return nil, ErrNotFound
+	}
+	if len(rawLoadout) > 0 {
+		_ = json.Unmarshal(rawLoadout, &c.Loadout)
+	}
+	if len(rawData) > 0 {
+		c.CharacterData = json.RawMessage(rawData)
+	}
+	return &c, nil
+}
+
 // SetPrimaryCharacter marks charID as the primary character for accountID.
 func (s *Store) SetPrimaryCharacter(ctx context.Context, accountID, charID string) (*Character, error) {
 	if s.pool == nil {

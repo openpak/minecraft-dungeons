@@ -586,10 +586,8 @@ func TestCleanRoomMultiplayerReplication(t *testing.T) {
 		}
 	}
 
-	// Alice simultaneously receives initial world mobs/chests (ch 8..13) AND
-	// 2 simulated-proxy channels for Bob (ch 14, 15). Some world channels may
-	// already have been observed in aliceOwnCh above.
-	for i := 0; i < 96 && len(aliceOwnCh) < 12; i++ {
+	// Alice simultaneously receives 2 simulated-proxy channels for Bob (ch 8, 9).
+	for i := 0; i < 64 && (!aliceOwnCh[8] || !aliceOwnCh[9]); i++ {
 		_, bunches, err := ue5.ParseGamePacket(readUDP(t, cAlice))
 		if err != nil || len(bunches) != 1 {
 			t.Fatalf("alice remote actor %d: bunches=%d err=%v", i, len(bunches), err)
@@ -598,8 +596,8 @@ func TestCleanRoomMultiplayerReplication(t *testing.T) {
 			aliceOwnCh[bunches[0].ChIndex] = true
 		}
 	}
-	if len(aliceOwnCh) < 12 {
-		t.Fatalf("alice missing world mob/chest + Bob simulated proxy channels (got %v)", aliceOwnCh)
+	if !aliceOwnCh[8] || !aliceOwnCh[9] {
+		t.Fatalf("alice missing Bob simulated proxy channels 8 & 9 (got %v)", aliceOwnCh)
 	}
 
 	// Alice sends ServerMovePacked on Hero ch=7 -> Alice gets ClientAckGoodMove

@@ -154,18 +154,19 @@ func (s *session) addChestLocked(fancy bool, areaTag string, pos ue5.Vec3) *loot
 }
 
 // initWorldChestsLocked places interactive Wooden and Fancy loot chests right
-// inside Overworld Camp for immediate looting & progression.
+// inside the open Overworld Camp clearing next to the campfire.
 func (s *session) initWorldChestsLocked() {
 	if len(s.chests) > 0 {
 		return
 	}
 	cx, cy, cz := defaultOverworldSpawn.X, defaultOverworldSpawn.Y, 6312.0
-	s.addChestLocked(false, "SW.Area.Camp", ue5.Vec3{X: cx + 240, Y: cy - 200, Z: cz})
-	s.addChestLocked(true, "SW.Area.Camp", ue5.Vec3{X: cx - 280, Y: cy - 220, Z: cz})
+	s.addChestLocked(false, "SW.Area.Camp", ue5.Vec3{X: cx - 220, Y: cy - 120, Z: cz})
+	s.addChestLocked(true, "SW.Area.Camp", ue5.Vec3{X: cx - 360, Y: cy + 160, Z: cz})
 }
 
-// replicateChestToPeer spawns chest as an ALootActor on peer using verified
-// ADungeonsActor::OnActorChannelOpen (0x458fc38) + RepLootActorUnlocked=18.
+// replicateChestToPeer spawns chest as an ALootActor on peer. ALootActor
+// inherits AActor directly (fields start at 0x2e8 in main.elf, 0x94cc0e0) and
+// does NOT override OnActorChannelOpen, so no ChannelOpenTail is written.
 func (s *session) replicateChestToPeer(peer *cleanPeer, chest *lootChestEntity) {
 	s.mu.Lock()
 	if !peer.worldSpawned {
@@ -188,7 +189,6 @@ func (s *session) replicateChestToPeer(peer *cleanPeer, chest *lootChestEntity) 
 	opened := chest.Opened
 	actorGUID := chest.ActorGUID
 	cdoGUID := chest.CDOGUID
-	typeTag := chest.TypeTag
 	s.mu.Unlock()
 
 	if len(exports) > 0 {
@@ -200,16 +200,13 @@ func (s *session) replicateChestToPeer(peer *cleanPeer, chest *lootChestEntity) 
 	rw.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
 	rw.WriteBool(ue5.RepLootActorUnlocked, opened)
 	repData, repBits := rw.Finish()
-	tail, tailBits := ue5.BuildDungeonsCharacterChannelOpenTail(typeTag)
 
 	s.sendBunch(peer, ue5.BuildActorOpenBunch(ch, seq, nil, ue5.NewActorParams{
-		ActorGUID:           actorGUID,
-		ArchetypeGUID:       cdoGUID,
-		LevelGUID:           0,
-		HasLocation:         true,
-		Location:            pos,
-		ChannelOpenTail:     tail,
-		ChannelOpenTailBits: tailBits,
+		ActorGUID:     actorGUID,
+		ArchetypeGUID: cdoGUID,
+		LevelGUID:     0,
+		HasLocation:   true,
+		Location:      pos,
 	}, repData, repBits))
 }
 
@@ -305,5 +302,6 @@ func (s *session) handleInteractAbility(peer *cleanPeer) {
 	if leveledUp {
 		s.syncHeroHealth(peer)
 	}
+	s.onQuestChestOpened(peer, openedChest)
 	s.saveHeroStateAsync(peer)
 }

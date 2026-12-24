@@ -35,6 +35,18 @@ const (
 	defaultHeroMaxAmmo = float32(60)
 )
 
+// hasPersistedOpenpakState reports whether ch carries a valid openpakState payload.
+func hasPersistedOpenpakState(ch *spicewood.Character) bool {
+	if ch == nil || len(ch.CharacterData) == 0 {
+		return false
+	}
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal(ch.CharacterData, &root); err != nil {
+		return false
+	}
+	return len(root["openpakState"]) > 0
+}
+
 // loadHeroStateFromChar decodes a character's persisted hero state from ch
 // (fetched once during NMT_Login), falling back to starter gear and defaults
 // for brand-new characters.

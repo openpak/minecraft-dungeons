@@ -154,18 +154,18 @@ func (s *session) addMobLocked(arch mobArchetype, areaTag string, pos ue5.Vec3) 
 	return m
 }
 
-// initWorldMobsLocked populates the initial Overworld Camp skirmish wave just
-// outside the campfire safe zone so players spawn safely and engage mobs as
-// soon as they step east, north, or west out of the clearing.
+// initWorldMobsLocked populates the initial Overworld Camp skirmish wave along
+// the open southern/eastern clearing outside the campfire safe zone at Z=6350
+// so capsules settle cleanly onto streamed Camp terrain.
 func (s *session) initWorldMobsLocked() {
 	if len(s.mobs) > 0 {
 		return
 	}
-	cx, cy, cz := defaultOverworldSpawn.X, defaultOverworldSpawn.Y, 6312.0
-	s.addMobLocked(mobZombie, "SW.Area.Camp", ue5.Vec3{X: cx + 700, Y: cy + 200, Z: cz})
-	s.addMobLocked(mobZombie, "SW.Area.Camp", ue5.Vec3{X: cx + 820, Y: cy - 220, Z: cz})
-	s.addMobLocked(mobSkeleton, "SW.Area.Camp", ue5.Vec3{X: cx - 780, Y: cy + 380, Z: cz})
-	s.addMobLocked(mobSpider, "SW.Area.Camp", ue5.Vec3{X: cx + 320, Y: cy + 740, Z: cz})
+	cx, cy, cz := defaultOverworldSpawn.X, defaultOverworldSpawn.Y, 6350.0
+	s.addMobLocked(mobZombie, "SW.Area.Camp", ue5.Vec3{X: cx - 720, Y: cy - 120, Z: cz})
+	s.addMobLocked(mobZombie, "SW.Area.Camp", ue5.Vec3{X: cx - 860, Y: cy + 180, Z: cz})
+	s.addMobLocked(mobSkeleton, "SW.Area.Camp", ue5.Vec3{X: cx - 760, Y: cy + 360, Z: cz})
+	s.addMobLocked(mobSpider, "SW.Area.Camp", ue5.Vec3{X: cx - 640, Y: cy - 380, Z: cz})
 }
 
 // replicateMobToPeer spawns mob as a RoleSimulatedProxy AMobCharacter on peer
@@ -207,13 +207,10 @@ func (s *session) replicateMobToPeer(peer *cleanPeer, mob *mobEntity) {
 	rw := ue5.NewRepWriter()
 	rw.WriteBool(ue5.RepActorReplicateMovement, true)
 	rw.WriteRole(ue5.RepActorRemoteRole, ue5.RoleSimulatedProxy)
-	rw.WriteRepMovement(ue5.RepActorReplicatedMovement, ue5.RepMovement{
-		Location:       pos,
-		LinearVelocity: vel,
-		Rotation:       rot,
-	})
 	rw.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
 	rw.WriteUint8(ue5.RepCharacterReplicatedMovementMode, ue5.MoveModeWalking)
+	_ = rot
+	_ = vel
 	repData, repBits := rw.Finish()
 	tail, tailBits := ue5.BuildDungeonsCharacterChannelOpenTail(arch.TypeTag)
 

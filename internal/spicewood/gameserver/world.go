@@ -1,6 +1,7 @@
 package gameserver
 
 import (
+	"context"
 	"time"
 
 	"github.com/openpak/minecraft-dungeons/internal/ue5"
@@ -69,27 +70,69 @@ const (
 	guidDefAbility30     uint64 = 103 // GA_ChatWheelMessage
 	guidDefAbility65     uint64 = 105 // GA_ItemFavourite
 
+	// Progression, quest, merchant, and area-teleport GameplayAbility CDOs & definitions.
+	guidPkgMinecartStations          uint64 = 181
+	guidCDOGASoulPowered             uint64 = 183
+	guidCDOGAItemUpgrade             uint64 = 185
+	guidCDOGAItemEnchant             uint64 = 187
+	guidCDOGAItemEnchantUpgrade      uint64 = 189
+	guidCDOGATrackQuest              uint64 = 191
+	guidCDOGARefreshMerchant         uint64 = 193
+	guidCDOGAItemPurchase            uint64 = 195
+	guidCDOGAActivateQuest           uint64 = 197
+	guidCDOGATeleportPlayer          uint64 = 199
+	guidCDOGATeleportMinecart        uint64 = 201
+	guidCDOGATownTeleportCharge      uint64 = 203
+	guidCDOGATownTeleport            uint64 = 205
+	guidCDOGAVendor                  uint64 = 207
+	guidDefAbility9                  uint64 = 209 // GA_SoulPowered
+	guidDefAbility27                 uint64 = 211 // GA_ItemUpgrade
+	guidDefAbility36                 uint64 = 213 // GA_ItemEnchant
+	guidDefAbility37                 uint64 = 215 // GA_ItemEnchantUpgrade
+	guidDefAbility40                 uint64 = 217 // GA_TrackQuest
+	guidDefAbility41                 uint64 = 219 // GA_RefreshMerchantInventory
+	guidDefAbility42                 uint64 = 221 // GA_ItemPurchase
+	guidDefAbility52                 uint64 = 223 // GA_ActivateQuest
+	guidDefAbility55                 uint64 = 225 // GA_TeleportPlayer
+	guidDefAbility56                 uint64 = 227 // GA_TeleportToMinecartStation
+	guidDefAbility61                 uint64 = 229 // GA_TownTeleport_Charge
+	guidDefAbility62                 uint64 = 231 // GA_TownTeleport
+	guidDefAbility64                 uint64 = 233 // GA_Vendor
+
 	// GameplayAbilitySpec handle constants (1-based) granted to each Hero.
-	abilityHandleMeleeAttack     int32 = 1
-	abilityHandleRangedAim       int32 = 2
-	abilityHandleRangedAttack    int32 = 3
-	abilityHandleForwardRoll     int32 = 4
-	abilityHandleDirectionalRoll int32 = 5
-	abilityHandleJump            int32 = 6
-	abilityHandleJumpBuffer      int32 = 7
-	abilityHandleHealthPotion    int32 = 8
-	abilityHandleInteract        int32 = 9
-	abilityHandleHeavyJumpAttack int32 = 10
-	abilityHandleArtifact1       int32 = 11
-	abilityHandleArtifact2       int32 = 12
-	abilityHandleArtifact3       int32 = 13
-	abilityHandleItemEquip       int32 = 14
-	abilityHandleItemSeen        int32 = 15
-	abilityHandleItemFavourite   int32 = 16
-	abilityHandleToggleCompass   int32 = 17
-	abilityHandleShowGuidance    int32 = 18
-	abilityHandleReviveAlly      int32 = 19
-	abilityHandleChatWheel       int32 = 20
+	abilityHandleMeleeAttack      int32 = 1
+	abilityHandleRangedAim        int32 = 2
+	abilityHandleRangedAttack     int32 = 3
+	abilityHandleForwardRoll      int32 = 4
+	abilityHandleDirectionalRoll  int32 = 5
+	abilityHandleJump             int32 = 6
+	abilityHandleJumpBuffer       int32 = 7
+	abilityHandleHealthPotion     int32 = 8
+	abilityHandleInteract         int32 = 9
+	abilityHandleHeavyJumpAttack  int32 = 10
+	abilityHandleArtifact1        int32 = 11
+	abilityHandleArtifact2        int32 = 12
+	abilityHandleArtifact3        int32 = 13
+	abilityHandleItemEquip        int32 = 14
+	abilityHandleItemSeen         int32 = 15
+	abilityHandleItemFavourite    int32 = 16
+	abilityHandleToggleCompass    int32 = 17
+	abilityHandleShowGuidance     int32 = 18
+	abilityHandleReviveAlly       int32 = 19
+	abilityHandleChatWheel        int32 = 20
+	abilityHandleSoulPowered      int32 = 21
+	abilityHandleItemUpgrade      int32 = 22
+	abilityHandleItemEnchant      int32 = 23
+	abilityHandleItemEnchantUpgr  int32 = 24
+	abilityHandleTrackQuest       int32 = 25
+	abilityHandleRefreshMerchant  int32 = 26
+	abilityHandleItemPurchase     int32 = 27
+	abilityHandleActivateQuest    int32 = 28
+	abilityHandleTeleportPlayer   int32 = 29
+	abilityHandleTeleportMinecart int32 = 30
+	abilityHandleTownTeleportChg  int32 = 31
+	abilityHandleTownTeleport     int32 = 32
+	abilityHandleVendor           int32 = 33
 
 	// Dynamic even NetGUID for the shared session GameState.
 	guidGameState uint64 = 2
@@ -194,6 +237,33 @@ var staticNetGUIDDefs = map[uint64]ue5.NetGUIDExport{
 	guidDefAbility26:            {GUID: guidDefAbility26, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability26"},
 	guidDefAbility30:            {GUID: guidDefAbility30, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability30"},
 	guidDefAbility65:            {GUID: guidDefAbility65, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability65"},
+	guidPkgMinecartStations:     {GUID: guidPkgMinecartStations, OuterGUID: 0, Path: "/Script/MinecartStations"},
+	guidCDOGASoulPowered:        {GUID: guidCDOGASoulPowered, OuterGUID: guidPkgSpicewoodGAS, Path: "Default__GA_SoulPowered"},
+	guidCDOGAItemUpgrade:        {GUID: guidCDOGAItemUpgrade, OuterGUID: guidPkgInventorySystem, Path: "Default__GA_ItemUpgrade"},
+	guidCDOGAItemEnchant:        {GUID: guidCDOGAItemEnchant, OuterGUID: guidPkgInventorySystem, Path: "Default__GA_ItemEnchant"},
+	guidCDOGAItemEnchantUpgrade: {GUID: guidCDOGAItemEnchantUpgrade, OuterGUID: guidPkgInventorySystem, Path: "Default__GA_ItemEnchantUpgrade"},
+	guidCDOGATrackQuest:         {GUID: guidCDOGATrackQuest, OuterGUID: guidPkgSpicewoodGAS, Path: "Default__GA_TrackQuest"},
+	guidCDOGARefreshMerchant:    {GUID: guidCDOGARefreshMerchant, OuterGUID: guidPkgInventorySystem, Path: "Default__GA_RefreshMerchantInventory"},
+	guidCDOGAItemPurchase:       {GUID: guidCDOGAItemPurchase, OuterGUID: guidPkgInventorySystem, Path: "Default__GA_ItemPurchase"},
+	guidCDOGAActivateQuest:      {GUID: guidCDOGAActivateQuest, OuterGUID: guidPkgSpicewoodGAS, Path: "Default__GA_ActivateQuest"},
+	guidCDOGATeleportPlayer:     {GUID: guidCDOGATeleportPlayer, OuterGUID: guidPkgSpicewoodGAS, Path: "Default__GA_TeleportPlayer"},
+	guidCDOGATeleportMinecart:   {GUID: guidCDOGATeleportMinecart, OuterGUID: guidPkgMinecartStations, Path: "Default__GA_TeleportToMinecartStation"},
+	guidCDOGATownTeleportCharge: {GUID: guidCDOGATownTeleportCharge, OuterGUID: guidPkgSpicewoodGAS, Path: "Default__GA_TownTeleport_Charge"},
+	guidCDOGATownTeleport:       {GUID: guidCDOGATownTeleport, OuterGUID: guidPkgSpicewoodGAS, Path: "Default__GA_TownTeleport"},
+	guidCDOGAVendor:             {GUID: guidCDOGAVendor, OuterGUID: guidPkgInventorySystem, Path: "Default__GA_Vendor"},
+	guidDefAbility9:             {GUID: guidDefAbility9, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability9"},
+	guidDefAbility27:            {GUID: guidDefAbility27, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability27"},
+	guidDefAbility36:            {GUID: guidDefAbility36, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability36"},
+	guidDefAbility37:            {GUID: guidDefAbility37, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability37"},
+	guidDefAbility40:            {GUID: guidDefAbility40, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability40"},
+	guidDefAbility41:            {GUID: guidDefAbility41, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability41"},
+	guidDefAbility42:            {GUID: guidDefAbility42, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability42"},
+	guidDefAbility52:            {GUID: guidDefAbility52, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability52"},
+	guidDefAbility55:            {GUID: guidDefAbility55, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability55"},
+	guidDefAbility56:            {GUID: guidDefAbility56, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability56"},
+	guidDefAbility61:            {GUID: guidDefAbility61, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability61"},
+	guidDefAbility62:            {GUID: guidDefAbility62, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability62"},
+	guidDefAbility64:            {GUID: guidDefAbility64, OuterGUID: guidPkgSWTypeSystem, Path: "SW_Player_Ability64"},
 }
 
 // defaultHeroSWAbilitySpecs maps every granted GameplayAbilitySpec handle to
@@ -223,6 +293,19 @@ func defaultHeroSWAbilitySpecs() []ue5.SWGameplayAbilitySpec {
 		{Handle: abilityHandleShowGuidance, DefinitionGUID: guidDefAbility5, GrantingType: tagPlayerDefinition},
 		{Handle: abilityHandleReviveAlly, DefinitionGUID: guidDefAbility6, GrantingType: tagPlayerDefinition},
 		{Handle: abilityHandleChatWheel, DefinitionGUID: guidDefAbility30, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleSoulPowered, DefinitionGUID: guidDefAbility9, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleItemUpgrade, DefinitionGUID: guidDefAbility27, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleItemEnchant, DefinitionGUID: guidDefAbility36, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleItemEnchantUpgr, DefinitionGUID: guidDefAbility37, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleTrackQuest, DefinitionGUID: guidDefAbility40, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleRefreshMerchant, DefinitionGUID: guidDefAbility41, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleItemPurchase, DefinitionGUID: guidDefAbility42, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleActivateQuest, DefinitionGUID: guidDefAbility52, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleTeleportPlayer, DefinitionGUID: guidDefAbility55, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleTeleportMinecart, DefinitionGUID: guidDefAbility56, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleTownTeleportChg, DefinitionGUID: guidDefAbility61, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleTownTeleport, DefinitionGUID: guidDefAbility62, GrantingType: tagPlayerDefinition},
+		{Handle: abilityHandleVendor, DefinitionGUID: guidDefAbility64, GrantingType: tagPlayerDefinition},
 	}
 }
 
@@ -252,6 +335,19 @@ func defaultHeroAbilities(heroGUID uint64) []ue5.GameplayAbilitySpec {
 		{Handle: abilityHandleShowGuidance, AbilityCDOGUID: guidCDOGAShowGuidance, Level: 1, InputID: -1, SourceObjectGUID: heroGUID, DynamicAbilityTags: []string{"SW.Input.ActivateGuidance"}},
 		{Handle: abilityHandleReviveAlly, AbilityCDOGUID: guidCDOGAReviveDownedAlly, Level: 1, InputID: -1, SourceObjectGUID: heroGUID, DynamicAbilityTags: []string{"SW.Input.Revive"}},
 		{Handle: abilityHandleChatWheel, AbilityCDOGUID: guidCDOGAChatWheelMessage, Level: 1, InputID: -1, SourceObjectGUID: heroGUID},
+		{Handle: abilityHandleSoulPowered, AbilityCDOGUID: guidCDOGASoulPowered, Level: 1, InputID: -1, SourceObjectGUID: heroGUID, DynamicAbilityTags: []string{"SW.Input.SoulPowered"}},
+		{Handle: abilityHandleItemUpgrade, AbilityCDOGUID: guidCDOGAItemUpgrade, Level: 1, InputID: -1, SourceObjectGUID: heroGUID},
+		{Handle: abilityHandleItemEnchant, AbilityCDOGUID: guidCDOGAItemEnchant, Level: 1, InputID: -1, SourceObjectGUID: heroGUID},
+		{Handle: abilityHandleItemEnchantUpgr, AbilityCDOGUID: guidCDOGAItemEnchantUpgrade, Level: 1, InputID: -1, SourceObjectGUID: heroGUID},
+		{Handle: abilityHandleTrackQuest, AbilityCDOGUID: guidCDOGATrackQuest, Level: 1, InputID: -1, SourceObjectGUID: heroGUID},
+		{Handle: abilityHandleRefreshMerchant, AbilityCDOGUID: guidCDOGARefreshMerchant, Level: 1, InputID: -1, SourceObjectGUID: heroGUID},
+		{Handle: abilityHandleItemPurchase, AbilityCDOGUID: guidCDOGAItemPurchase, Level: 1, InputID: -1, SourceObjectGUID: heroGUID},
+		{Handle: abilityHandleActivateQuest, AbilityCDOGUID: guidCDOGAActivateQuest, Level: 1, InputID: -1, SourceObjectGUID: heroGUID},
+		{Handle: abilityHandleTeleportPlayer, AbilityCDOGUID: guidCDOGATeleportPlayer, Level: 1, InputID: -1, SourceObjectGUID: heroGUID},
+		{Handle: abilityHandleTeleportMinecart, AbilityCDOGUID: guidCDOGATeleportMinecart, Level: 1, InputID: -1, SourceObjectGUID: heroGUID},
+		{Handle: abilityHandleTownTeleportChg, AbilityCDOGUID: guidCDOGATownTeleportCharge, Level: 1, InputID: -1, SourceObjectGUID: heroGUID},
+		{Handle: abilityHandleTownTeleport, AbilityCDOGUID: guidCDOGATownTeleport, Level: 1, InputID: -1, SourceObjectGUID: heroGUID},
+		{Handle: abilityHandleVendor, AbilityCDOGUID: guidCDOGAVendor, Level: 1, InputID: -1, SourceObjectGUID: heroGUID, DynamicAbilityTags: []string{"SW.AbilityCallsign.Vendor"}},
 	}
 }
 
@@ -656,7 +752,26 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	peer.slotIdx = slot
 	peer.playerID = int32(slot + 1)
 	playerID := peer.playerID
-	loadedState := loadHeroStateFromChar(peer.loadedChar, playerID, slot)
+	stateChar := peer.loadedChar
+	if !hasPersistedOpenpakState(stateChar) && s.broker.cfg.AccountLatestStateLookup != nil {
+		acctID := ""
+		if stateChar != nil && stateChar.AccountID != "" {
+			acctID = stateChar.AccountID
+		} else if peer.primaryUserID != "" {
+			acctID = peer.primaryUserID
+		}
+		if acctID != "" {
+			s.mu.Unlock()
+			lctx, lcancel := context.WithTimeout(context.Background(), 2*time.Second)
+			fallbackChar, _ := s.broker.cfg.AccountLatestStateLookup(lctx, acctID)
+			lcancel()
+			s.mu.Lock()
+			if hasPersistedOpenpakState(fallbackChar) {
+				stateChar = fallbackChar
+			}
+		}
+	}
+	loadedState := loadHeroStateFromChar(stateChar, playerID, slot)
 	baseEven := uint64(4 + slot*64)
 	peer.playerStateGUID = baseEven
 	peer.controllerGUID = baseEven + 2
@@ -744,14 +859,24 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 		guidCDOGAItemEquip, guidCDOGAItemSeen, guidCDOGAItemFavourite,
 		guidCDOGAToggleCompass, guidCDOGAShowGuidance,
 		guidCDOGAReviveDownedAlly, guidCDOGAChatWheelMessage,
+		guidPkgMinecartStations,
+		guidCDOGASoulPowered, guidCDOGAItemUpgrade, guidCDOGAItemEnchant,
+		guidCDOGAItemEnchantUpgrade, guidCDOGATrackQuest, guidCDOGARefreshMerchant,
+		guidCDOGAItemPurchase, guidCDOGAActivateQuest, guidCDOGATeleportPlayer,
+		guidCDOGATeleportMinecart, guidCDOGATownTeleportCharge, guidCDOGATownTeleport,
+		guidCDOGAVendor,
 	)
 	heroSWAbilityDefExports := peer.collectExportsLocked(
 		guidPkgSWTypeSystem,
 		guidDefAbility0, guidDefAbility1, guidDefAbility2, guidDefAbility3,
 		guidDefAbility4, guidDefAbility5, guidDefAbility6, guidDefAbility8,
-		guidDefAbility10, guidDefAbility11, guidDefAbility12, guidDefAbility13,
-		guidDefAbility14, guidDefAbility15, guidDefAbility16, guidDefAbility17,
-		guidDefAbility25, guidDefAbility26, guidDefAbility30, guidDefAbility65,
+		guidDefAbility9, guidDefAbility10, guidDefAbility11, guidDefAbility12,
+		guidDefAbility13, guidDefAbility14, guidDefAbility15, guidDefAbility16,
+		guidDefAbility17, guidDefAbility25, guidDefAbility26, guidDefAbility27,
+		guidDefAbility30, guidDefAbility36, guidDefAbility37, guidDefAbility40,
+		guidDefAbility41, guidDefAbility42, guidDefAbility52, guidDefAbility55,
+		guidDefAbility56, guidDefAbility61, guidDefAbility62, guidDefAbility64,
+		guidDefAbility65,
 	)
 
 	peer.inventory = cloneInventorySlots(loadedState.Inventory)
@@ -948,20 +1073,28 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 		s.replicateRemotePlayer(peer, other)
 		s.replicateRemotePlayer(other, peer)
 	}
+	// Note: world mobs and interactive loot chests are replicated AFTER World
+	// Partition terrain collision finishes streaming (see ensureWorldEntitiesSpawned)
+	// so enemy capsules settle cleanly onto loaded Overworld ground instead of
+	// falling through unloaded floor cells during the initial loading screen.
+}
 
-	// Replicate active world mobs and interactive loot chests to the joining peer.
+// ensureWorldEntitiesSpawned replicates the active area's mobs and chests to
+// peer once World Partition terrain collision has streamed in.
+func (s *session) ensureWorldEntitiesSpawned(peer *cleanPeer) {
 	s.mu.Lock()
-	mobs := append([]*mobEntity(nil), s.mobs...)
-	chests := append([]*lootChestEntity(nil), s.chests...)
+	if !peer.worldSpawned || peer.worldEntitiesSpawned {
+		s.mu.Unlock()
+		return
+	}
+	peer.worldEntitiesSpawned = true
+	area := peer.activeAreaTag
+	if area == "" {
+		area = "SW.Area.Camp"
+	}
+	s.ensureAreaPopulatedLocked(area)
 	s.mu.Unlock()
-	for _, m := range mobs {
-		if !m.Despawned {
-			s.replicateMobToPeer(peer, m)
-		}
-	}
-	for _, c := range chests {
-		s.replicateChestToPeer(peer, c)
-	}
+	s.replicateAreaEntitiesToPeer(peer, area)
 }
 
 // replicateRemotePlayer spawns src's BasePlayerState and BP_AlexCharacter_C
@@ -1279,6 +1412,16 @@ func (s *session) pulseInputUnlock(peer *cleanPeer) {
 
 		s.broker.log.Info("spicewood post-transition input unlock + inventory/abilities/attributes re-sync completed",
 			"party", s.partyID, "user", uid, "heroCh", ch, "ascGUID", ascGUID, "invGUID", invGUID)
+
+		// Fallback: ensure world mobs & chests spawn after the terrain-stream hold window.
+		time.AfterFunc(terrainStreamHoldWindow+500*time.Millisecond, func() {
+			select {
+			case <-s.stopCh:
+				return
+			default:
+				s.ensureWorldEntitiesSpawned(peer)
+			}
+		})
 	})
 }
 
@@ -1429,8 +1572,9 @@ func (s *session) handleServerMovePacked(peer *cleanPeer, rpc ue5.ActorRPC) {
 	uid := peer.primaryUserID
 	safePos := peer.initialSpawnPos
 	holdingForTerrain := peer.levelsVisSeen && now.Sub(peer.levelsVisAt) < terrainStreamHoldWindow
-	fellIntoVoid := mv.Location.Z < overworldVoidThresholdZ
+	fellIntoVoid := mv.Location.Z < voidThresholdForArea(peer.activeAreaTag)
 	leavingHold := !holdingForTerrain && mv.MovementMode == ue5.MoveModeFlying
+	spawnEntitiesNow := !holdingForTerrain && peer.levelsVisSeen && !peer.worldEntitiesSpawned
 
 	var correctMode uint8
 	needCorrection := false
@@ -1485,6 +1629,9 @@ func (s *session) handleServerMovePacked(peer *cleanPeer, rpc ue5.ActorRPC) {
 		} else {
 			s.sendBunch(peer, ue5.BuildClientAckGoodMoveBunch(heroCh, mv.TimeStamp))
 		}
+	}
+	if spawnEntitiesNow {
+		s.ensureWorldEntitiesSpawned(peer)
 	}
 
 	// Replicate movement to other party members' simulated proxy channels.
@@ -1601,6 +1748,18 @@ func (s *session) handleHeroSubobjectRPC(peer *cleanPeer, blk ue5.ActorContentBl
 				s.handleInteractAbility(peer)
 			case abilityHandleReviveAlly:
 				s.handleReviveAlly(peer)
+			case abilityHandleItemUpgrade:
+				s.handleItemUpgrade(peer, 0)
+			case abilityHandleItemEnchant, abilityHandleItemEnchantUpgr:
+				s.handleItemEnchant(peer, 0)
+			case abilityHandleItemPurchase:
+				s.handleItemPurchase(peer)
+			case abilityHandleTrackQuest, abilityHandleActivateQuest:
+				s.handleTrackOrActivateQuest(peer, nil)
+			case abilityHandleTownTeleport:
+				s.handleTownTeleport(peer)
+			case abilityHandleTeleportPlayer, abilityHandleTeleportMinecart:
+				s.handleAreaTeleportAbility(peer, nil)
 			}
 		case ue5.RPCASCServerTryActivateAbilityWithData:
 			s.mu.Lock()
@@ -1677,10 +1836,24 @@ func (s *session) handleHeroSubobjectRPC(peer *cleanPeer, blk ue5.ActorContentBl
 				s.handleInteractAbility(peer)
 			case abilityHandleReviveAlly:
 				s.handleReviveAlly(peer)
+			case abilityHandleItemUpgrade:
+				s.handleItemUpgrade(peer, ev.SessionUID)
+			case abilityHandleItemEnchant, abilityHandleItemEnchantUpgr:
+				s.handleItemEnchant(peer, ev.SessionUID)
+			case abilityHandleItemPurchase:
+				s.handleItemPurchase(peer)
+			case abilityHandleTrackQuest, abilityHandleActivateQuest:
+				s.handleTrackOrActivateQuest(peer, ev.TargetTags)
+			case abilityHandleTownTeleport:
+				s.handleTownTeleport(peer)
+			case abilityHandleTeleportPlayer, abilityHandleTeleportMinecart:
+				s.handleAreaTeleportAbility(peer, ev.TargetTags)
 			}
-			// End instant server-completed inventory abilities so the owning client
-			// clears IsActive() and can immediately re-trigger Equip/Unequip/Favourite/Seen.
-			if heroCh != 0 && ascGUID != 0 && (handle == abilityHandleItemEquip || handle == abilityHandleItemSeen || handle == abilityHandleItemFavourite) {
+			// End instant server-completed inventory/vendor/quest abilities so the
+			// owning client clears IsActive() and can immediately re-trigger them.
+			if heroCh != 0 && ascGUID != 0 && (handle == abilityHandleItemEquip || handle == abilityHandleItemSeen || handle == abilityHandleItemFavourite ||
+				handle == abilityHandleItemUpgrade || handle == abilityHandleItemEnchant || handle == abilityHandleItemEnchantUpgr ||
+				handle == abilityHandleItemPurchase || handle == abilityHandleTrackQuest || handle == abilityHandleActivateQuest) {
 				s.mu.Lock()
 				endSeq := peer.nextChSeqLocked(heroCh)
 				s.mu.Unlock()

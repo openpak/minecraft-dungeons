@@ -891,7 +891,50 @@ func (pm *PartyManager) RequestGameSession(id *Identity, partyID string, regions
 	defer pm.mu.Unlock()
 	p := pm.parties[partyID]
 	if p == nil {
-		return nil, "PARTY_NOT_FOUND"
+		// If the server restarted while the player was sitting in the lobby,
+		// seamlessly recover a solo party under partyID so PLAY never fails
+		// with a stale 404.
+		if id == nil || id.ProfileID == "" || partyID == "" {
+			return nil, "PARTY_NOT_FOUND"
+		}
+		if existingID, ok := pm.byAccount[id.AccountID]; ok {
+			if existing := pm.parties[existingID]; existing != nil {
+				delete(pm.parties, existingID)
+				existing.ID = partyID
+				pm.parties[partyID] = existing
+				if existing.Code != "" {
+					pm.byCode[existing.Code] = partyID
+				}
+				pm.byAccount[id.AccountID] = partyID
+				p = existing
+			}
+		}
+		if p == nil {
+			var code string
+			for i := 0; i < 16; i++ {
+				c := genPartyCode()
+				if _, exists := pm.byCode[c]; !exists {
+					code = c
+					break
+				}
+			}
+			p = &Party{
+				ID:               partyID,
+				OwnerID:          id.ProfileID,
+				Type:             "FRIENDS",
+				Code:             code,
+				PartyMembers:     []*PartyMember{makeMember(id, "", nil, 0)},
+				Version:          1,
+				SessionData:      map[string]string{},
+				CrossPlayEnabled: true,
+				UpdatedAt:        time.Now().UTC(),
+			}
+			pm.parties[p.ID] = p
+			if code != "" {
+				pm.byCode[code] = p.ID
+			}
+			pm.byAccount[id.AccountID] = p.ID
+		}
 	}
 	pm.broadcastLocked(p, "GameServer", "ServerRequested", map[string]any{"partyId": p.ID}, "")
 
