@@ -60,6 +60,7 @@ type groundDropEntity struct {
 	ID        uint64
 	ActorGUID uint64 // even dynamic NetGUID >= 12000
 	Kind      dropKind
+	TypeTag   string // DT_CurrencyDefinition TypeTag for AItemActor::OnActorChannelOpen (0x458fc38)
 	PkgGUID   uint64
 	CDOGUID   uint64
 	AreaTag   string
@@ -79,12 +80,12 @@ func (s *session) spawnGroundDrop(kind dropKind, areaTag string, origin ue5.Vec3
 		Y: origin.Y + math.Sin(angle)*dist,
 		Z: origin.Z,
 	}
-	pkgGUID, cdoGUID := guidPkgDropEmerald, guidCDODropEmerald
+	pkgGUID, cdoGUID, typeTag := guidPkgDropEmerald, guidCDODropEmerald, "SW.Item.Currency.Emerald"
 	switch kind {
 	case dropKindSoul:
-		pkgGUID, cdoGUID = guidPkgDropSoul, guidCDODropSoul
+		pkgGUID, cdoGUID, typeTag = guidPkgDropSoul, guidCDODropSoul, "SW.Item.Currency.Soul"
 	case dropKindSpringStone:
-		pkgGUID, cdoGUID = guidPkgDropSpringStone, guidCDODropSpringStone
+		pkgGUID, cdoGUID, typeTag = guidPkgDropSpringStone, guidCDODropSpringStone, "SW.Item.Currency.SpringStone"
 	}
 
 	s.mu.Lock()
@@ -94,6 +95,7 @@ func (s *session) spawnGroundDrop(kind dropKind, areaTag string, origin ue5.Vec3
 		ID:        idx,
 		ActorGUID: uint64(12000 + idx*2),
 		Kind:      kind,
+		TypeTag:   typeTag,
 		PkgGUID:   pkgGUID,
 		CDOGUID:   cdoGUID,
 		AreaTag:   areaTag,
@@ -137,22 +139,30 @@ func (s *session) replicateDropToPeer(peer *cleanPeer, d *groundDropEntity) {
 	pos := d.Pos
 	actorGUID := d.ActorGUID
 	cdoGUID := d.CDOGUID
+	typeTag := d.TypeTag
 	s.mu.Unlock()
 
 	if len(exports) > 0 {
 		s.sendNetGUIDExports(peer, gsCh, exports)
 	}
 
+	// BP_Emerald_C / BP_Soul_C / BP_SpringStone_C inherit AItemActor, whose
+	// OnActorChannelOpen (Switch v1.2.2.0 0x458fc38) reads the same 3-field
+	// (FName TypeTag, uint64, TArray Count=0) tail as ADungeonsBaseCharacter.
+	tail, tailBits := ue5.BuildDungeonsCharacterChannelOpenTail(typeTag)
+
 	rw := ue5.NewRepWriter()
 	rw.WriteRole(ue5.RepActorRemoteRole, ue5.RoleSimulatedProxy)
 	rw.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
 	repData, repBits := rw.Finish()
 	s.sendBunch(peer, ue5.BuildActorOpenBunch(ch, seq, nil, ue5.NewActorParams{
-		ActorGUID:     actorGUID,
-		ArchetypeGUID: cdoGUID,
-		LevelGUID:     0,
-		HasLocation:   true,
-		Location:      pos,
+		ActorGUID:           actorGUID,
+		ArchetypeGUID:       cdoGUID,
+		LevelGUID:           0,
+		HasLocation:         true,
+		Location:            pos,
+		ChannelOpenTail:     tail,
+		ChannelOpenTailBits: tailBits,
 	}, repData, repBits))
 }
 

@@ -455,7 +455,11 @@ func (s *Store) LatestCharacterWithOpenpakState(ctx context.Context, accountID s
 		SELECT id, account_id, character_type, player_type, skin, is_primary, loadout, character_data, created_at, updated_at
 		FROM spicewood.characters
 		WHERE account_id = $1 AND character_data ? 'openpakState'
-		ORDER BY updated_at DESC
+		ORDER BY
+			COALESCE(character_data->'openpakState'->>'updatedAt', '') DESC,
+			COALESCE((character_data->'openpakState'->>'level')::int, 0) DESC,
+			COALESCE((character_data->'openpakState'->>'xp')::double precision, 0) DESC,
+			updated_at DESC
 		LIMIT 1
 	`, accountID).Scan(
 		&c.ID, &c.AccountID, &c.Type, &c.PlayerType, &c.Skin, &c.IsPrimary,
@@ -503,7 +507,7 @@ func (s *Store) SetPrimaryCharacter(ctx context.Context, accountID, charID strin
 	if !exists {
 		return nil, ErrNotFound
 	}
-	if _, err := tx.Exec(ctx, `UPDATE spicewood.characters SET is_primary = (id = $1), updated_at = now() WHERE account_id = $2`, charID, accountID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE spicewood.characters SET is_primary = (id = $1), updated_at = CASE WHEN id = $1 THEN now() ELSE updated_at END WHERE account_id = $2`, charID, accountID); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {

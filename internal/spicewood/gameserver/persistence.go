@@ -14,7 +14,8 @@ import (
 // quest progress persist seamlessly across sessions while preserving any
 // client-managed keys in character_data.
 type persistedHeroState struct {
-	Version         int                      `json:"version"`
+	Version           int                      `json:"version"`
+	UpdatedAt         string                   `json:"updatedAt,omitempty"`
 	Level             int32                    `json:"level"`
 	XP                float32                  `json:"xp"`
 	EnchantmentPoints float32                  `json:"enchantmentPoints"`
@@ -104,6 +105,7 @@ func loadHeroStateFromChar(ch *spicewood.Character, playerID int32, slotIdx int)
 func snapshotHeroStateLocked(peer *cleanPeer) (charID string, st persistedHeroState) {
 	return peer.activeCharacter, persistedHeroState{
 		Version:           heroStateVersion,
+		UpdatedAt:         time.Now().UTC().Format(time.RFC3339Nano),
 		Level:             peer.heroLevel,
 		XP:                peer.heroXP,
 		EnchantmentPoints: peer.heroEnchantPoints,

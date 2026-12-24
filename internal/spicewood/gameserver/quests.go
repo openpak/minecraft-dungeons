@@ -24,12 +24,12 @@ type questDefinition struct {
 // displays authentic titles, icons, and progress directly on the Switch HUD.
 var worldQuests = []questDefinition{
 	{
-		ID: "CA00", LibraryIndex: 8, TaskIndex: 3, Title: "Escape from Camp",
+		ID: "CA00", LibraryIndex: 8, TaskIndex: 180, Title: "Escape from Camp",
 		AreaTag: "SW.Area.Camp", TargetKills: 3,
 		XPReward: 100, EmeraldReward: 50, SpringReward: 3, DropRare: true,
 	},
 	{
-		ID: "TOa1_S01_A", LibraryIndex: 39, TaskIndex: 1, Title: "The Merchant",
+		ID: "TOa1_S01_A", LibraryIndex: 39, TaskIndex: 719, Title: "The Merchant",
 		AreaTag: "SW.Area.Camp", TargetChests: 1,
 		XPReward: 60, EmeraldReward: 35, SpringReward: 2,
 	},
@@ -39,17 +39,17 @@ var worldQuests = []questDefinition{
 		XPReward: 160, EmeraldReward: 85, SpringReward: 4, DropRare: true,
 	},
 	{
-		ID: "PLa2_S15_A", LibraryIndex: 32, TaskIndex: 1, Title: "Supply Raid",
+		ID: "PLa2_S15_A", LibraryIndex: 32, TaskIndex: 597, Title: "Supply Raid",
 		AreaTag: "SW.Area.Plains.A2", TargetKills: 4,
 		XPReward: 180, EmeraldReward: 100, SpringReward: 5, DropRare: true,
 	},
 	{
-		ID: "FOa1_S10_A", LibraryIndex: 24, TaskIndex: 1, Title: "The Cleric's Apprentice",
+		ID: "FOa1_S10_A", LibraryIndex: 24, TaskIndex: 426, Title: "The Cleric's Apprentice",
 		AreaTag: "SW.Area.Forest.A1", TargetBossTag: "SW.Mob.Monstrosity.Moss",
 		XPReward: 250, EmeraldReward: 150, SpringReward: 8, DropRare: true,
 	},
 	{
-		ID: "DEa1_S12_A", LibraryIndex: 25, TaskIndex: 1, Title: "Fortress Halls",
+		ID: "DEa1_S12_A", LibraryIndex: 25, TaskIndex: 434, Title: "Fortress Halls",
 		AreaTag: "SW.Area.Desert.A1.FortHalls", TargetBossTag: "SW.Mob.SupremeEvoker",
 		XPReward: 350, EmeraldReward: 200, SpringReward: 10, DropRare: true,
 	},

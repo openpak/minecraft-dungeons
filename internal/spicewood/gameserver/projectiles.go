@@ -47,6 +47,7 @@ func init() {
 type projectileEntity struct {
 	ID         uint64
 	ActorGUID  uint64 // even dynamic NetGUID >= 16000
+	TypeTag    string // DT_ProjectileDefinition TypeTag for ABaseProjectile::OnActorChannelOpen (0x4c1dfd4 -> 0x458fc38)
 	PkgGUID    uint64
 	CDOGUID    uint64
 	AreaTag    string
@@ -59,6 +60,25 @@ type projectileEntity struct {
 	ImpactCue  string
 	ExpiresAt  time.Time
 	Done       bool
+}
+
+func projectileTypeTagForCDO(cdoGUID uint64) string {
+	switch cdoGUID {
+	case guidCDOProjPlayerBow:
+		return "SW.Projectile.Type.PlayerBow"
+	case guidCDOProjPlayerCrossbow:
+		return "SW.Projectile.Type.PlayerCrossbow"
+	case guidCDOProjSkeletonArrow:
+		return "SW.Projectile.Type.SkeletonBow"
+	case guidCDOProjSpiderWeb:
+		return "SW.Projectile.Type.SpiderWeb"
+	case guidCDOProjPillagerArrow:
+		return "SW.Projectile.Type.PillagerBow"
+	case guidCDOProjSoulOrb:
+		return "SW.Projectile.Type.SoulOrb"
+	default:
+		return "SW.Projectile.Type.PlayerBow"
+	}
 }
 
 // spawnProjectile launches a physical 3D flying projectile actor and replicates
@@ -80,6 +100,7 @@ func (s *session) spawnProjectile(pkgGUID, cdoGUID uint64, areaTag string, fromP
 	pr := &projectileEntity{
 		ID:         idx,
 		ActorGUID:  uint64(16000 + idx*2),
+		TypeTag:    projectileTypeTagForCDO(cdoGUID),
 		PkgGUID:    pkgGUID,
 		CDOGUID:    cdoGUID,
 		AreaTag:    areaTag,
@@ -126,12 +147,16 @@ func (s *session) replicateProjectileToPeer(peer *cleanPeer, pr *projectileEntit
 	ch := peer.allocActorChannelLocked(pr.ActorGUID)
 	seq := peer.nextChSeqLocked(ch)
 	pos, vel, rot := pr.Pos, pr.Vel, pr.Rot
-	actorGUID, cdoGUID := pr.ActorGUID, pr.CDOGUID
+	actorGUID, cdoGUID, typeTag := pr.ActorGUID, pr.CDOGUID, pr.TypeTag
 	s.mu.Unlock()
 
 	if len(exports) > 0 {
 		s.sendNetGUIDExports(peer, gsCh, exports)
 	}
+
+	// ABaseProjectile inherits AItemActor::OnActorChannelOpen (0x4c1dfd4 -> 0x458fc38),
+	// reading (FName TypeTag, uint64, TArray Count=0) before RepLayout properties.
+	tail, tailBits := ue5.BuildDungeonsCharacterChannelOpenTail(typeTag)
 
 	rw := ue5.NewRepWriter()
 	rw.WriteBool(ue5.RepActorReplicateMovement, true)
@@ -144,13 +169,15 @@ func (s *session) replicateProjectileToPeer(peer *cleanPeer, pr *projectileEntit
 	rw.WriteRole(ue5.RepActorRole, ue5.RoleAuthority)
 	repData, repBits := rw.Finish()
 	s.sendBunch(peer, ue5.BuildActorOpenBunch(ch, seq, nil, ue5.NewActorParams{
-		ActorGUID:     actorGUID,
-		ArchetypeGUID: cdoGUID,
-		LevelGUID:     0,
-		HasLocation:   true,
-		Location:      pos,
-		HasVelocity:   true,
-		Velocity:      vel,
+		ActorGUID:           actorGUID,
+		ArchetypeGUID:       cdoGUID,
+		LevelGUID:           0,
+		HasLocation:         true,
+		Location:            pos,
+		HasVelocity:         true,
+		Velocity:            vel,
+		ChannelOpenTail:     tail,
+		ChannelOpenTailBits: tailBits,
 	}, repData, repBits))
 }
 

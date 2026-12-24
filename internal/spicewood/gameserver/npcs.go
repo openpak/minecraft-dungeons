@@ -83,17 +83,17 @@ func (s *session) initWorldNPCsLocked() {
 	if len(s.npcs) > 0 {
 		return
 	}
-	// Camp clearing friendly NPCs (right along the northern edge of the campfire
-	// clearing so players can upgrade, enchant, shop, or track quests immediately).
-	cx, cy, cz := defaultOverworldSpawn.X, defaultOverworldSpawn.Y, 6350.0
+	// Camp clearing friendly NPCs spaced cleanly across the open grass clearing
+	// (>= 350 cm separation so nameplates never overlap and none clip logs).
+	cx, cy, cz := defaultOverworldSpawn.X, defaultOverworldSpawn.Y, 6312.0
 	s.addNPCLocked("CampQuestGiver", "SW.NPC.CA01.QuestGiver", guidPkgNPCQuestGiver, guidCDONPCQuestGiver,
-		npcRoleQuestGiver, "SW.Area.Camp", ue5.Vec3{X: cx + 260, Y: cy - 160, Z: cz}, 160)
+		npcRoleQuestGiver, "SW.Area.Camp", ue5.Vec3{X: cx + 170, Y: cy - 110, Z: cz}, 160)
 	s.addNPCLocked("CampBlacksmith", "SW.NPC.OldBlacksmith.Town", guidPkgNPCBlacksmith, guidCDONPCBlacksmith,
-		npcRoleBlacksmith, "SW.Area.Camp", ue5.Vec3{X: cx + 280, Y: cy + 160, Z: cz}, 200)
+		npcRoleBlacksmith, "SW.Area.Camp", ue5.Vec3{X: cx + 430, Y: cy + 280, Z: cz}, 200)
 	s.addNPCLocked("CampEnchantsmith", "SW.NPC.Enchantsmith.Town", guidPkgNPCEnchantsmith, guidCDONPCEnchantsmith,
-		npcRoleEnchantsmith, "SW.Area.Camp", ue5.Vec3{X: cx + 100, Y: cy + 290, Z: cz}, 240)
+		npcRoleEnchantsmith, "SW.Area.Camp", ue5.Vec3{X: cx + 30, Y: cy + 440, Z: cz}, 240)
 	s.addNPCLocked("CampMerchant", "SW.NPC.VillageMerchant", guidPkgNPCMerchant, guidCDONPCMerchant,
-		npcRoleMerchant, "SW.Area.Camp", ue5.Vec3{X: cx + 120, Y: cy - 290, Z: cz}, 120)
+		npcRoleMerchant, "SW.Area.Camp", ue5.Vec3{X: cx + 420, Y: cy - 330, Z: cz}, 120)
 
 	// Village Town Merchants at exact retail DT_MerchantLocationsDefinition.json coordinates.
 	s.addNPCLocked("TownMerchant", "SW.NPC.VillageMerchant", guidPkgNPCMerchant, guidCDONPCMerchant,

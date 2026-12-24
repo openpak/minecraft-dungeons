@@ -13,7 +13,10 @@ func TestPhase5QuestRunnerNPCsGroundDropsProjectilesAndBossPhases(t *testing.T) 
 	p1.playerStateGUID = 4
 	p2.spawnPos = ue5.Vec3{X: p1.spawnPos.X + 1500, Y: p1.spawnPos.Y + 1500, Z: p1.spawnPos.Z}
 
-	// 1. QuestRunner actor & NPCs spawn on streamed terrain.
+	// 1. QuestRunner actor & NPCs spawn on streamed terrain with disjoint NetGUIDs.
+	if guidQuestRunner == p1.heroInvGUID || guidQuestRunner == p1.heroGUID || guidQuestRunner == p1.playerStateGUID || guidQuestRunner == p1.controllerGUID || guidQuestRunner == guidGameState {
+		t.Fatalf("guidQuestRunner=%d collides with player/session NetGUIDs", guidQuestRunner)
+	}
 	s.ensureWorldEntitiesSpawned(p1)
 	s.mu.Lock()
 	qrCh := p1.actorChByGUID[guidQuestRunner]
@@ -26,14 +29,17 @@ func TestPhase5QuestRunnerNPCsGroundDropsProjectilesAndBossPhases(t *testing.T) 
 		t.Fatalf("expected Camp + Town Merchant/QuestGiver NPCs (>=8), got %d", npcCount)
 	}
 
-	// 2. Physical ground drops spawn and auto-collect within proximity radius.
+	// 2. Physical ground drops spawn with AItemActor TypeTag tails and auto-collect within proximity radius.
 	startEm := p1.heroEmeralds
 	startSouls := p1.heroSouls
 	p1.heroSouls = 50
 	startSouls = 50
 	dropPos := ue5.Vec3{X: p1.spawnPos.X + 40, Y: p1.spawnPos.Y, Z: p1.spawnPos.Z}
-	s.spawnGroundDrop(dropKindEmerald, "SW.Area.Camp", dropPos, 25)
-	s.spawnGroundDrop(dropKindSoul, "SW.Area.Camp", dropPos, 15)
+	dEm := s.spawnGroundDrop(dropKindEmerald, "SW.Area.Camp", dropPos, 25)
+	dSoul := s.spawnGroundDrop(dropKindSoul, "SW.Area.Camp", dropPos, 15)
+	if dEm.TypeTag != "SW.Item.Currency.Emerald" || dSoul.TypeTag != "SW.Item.Currency.Soul" {
+		t.Fatalf("unexpected drop TypeTags: em=%q soul=%q", dEm.TypeTag, dSoul.TypeTag)
+	}
 	s.stepGroundDrops(time.Now())
 	if p1.heroEmeralds != startEm+25 {
 		t.Fatalf("expected emerald pickup +25: got %v want %v", p1.heroEmeralds, startEm+25)
@@ -42,11 +48,14 @@ func TestPhase5QuestRunnerNPCsGroundDropsProjectilesAndBossPhases(t *testing.T) 
 		t.Fatalf("expected soul pickup +15: got %v want %v", p1.heroSouls, startSouls+15)
 	}
 
-	// 3. Flying enemy projectile damages Hero on impact and despawns cleanly.
+	// 3. Flying enemy projectile carries ABaseProjectile TypeTag tail, damages Hero on impact, and despawns cleanly.
 	startHP := p1.heroHealth
-	s.spawnProjectile(guidPkgProjSkeletonArrow, guidCDOProjSkeletonArrow, "SW.Area.Camp", false, nil,
+	proj := s.spawnProjectile(guidPkgProjSkeletonArrow, guidCDOProjSkeletonArrow, "SW.Area.Camp", false, nil,
 		ue5.Vec3{X: p1.spawnPos.X + 90, Y: p1.spawnPos.Y, Z: p1.spawnPos.Z},
 		p1.spawnPos, 1200, 15, cueStatusWebbed)
+	if proj.TypeTag != "SW.Projectile.Type.SkeletonBow" {
+		t.Fatalf("unexpected projectile TypeTag: %q", proj.TypeTag)
+	}
 	s.stepProjectiles(time.Now())
 	if p1.heroHealth >= startHP {
 		t.Fatalf("expected enemy projectile to damage hero: hp=%v start=%v", p1.heroHealth, startHP)

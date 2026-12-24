@@ -10,8 +10,9 @@ const (
 	guidPkgQuestRunner uint64 = 241
 	guidCDOQuestRunner uint64 = 243
 
-	// Dynamic even NetGUID for the shared session BP_QuestRunner_C actor.
-	guidQuestRunner uint64 = 10
+	// Dynamic even NetGUID for the shared session BP_QuestRunner_C actor
+	// (strictly disjoint from per-player hero/inv GUIDs 4..260 and mob/chest/NPC GUIDs >= 4000).
+	guidQuestRunner uint64 = 3000
 )
 
 func init() {
