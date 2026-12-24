@@ -1469,6 +1469,31 @@ func BuildASCClientActivateAbilitySucceedBunch(chIndex, chSeq uint32, ascGUID ui
 	return BuildSubobjectFieldBunch(chIndex, chSeq, nil, ascGUID, RPCASCClientActivateAbilitySucceed, ASCMaxNetFieldIndex, pw.Bytes(), pw.NumBits())
 }
 
+// BuildASCClientEndAbilityBunch builds a reliable
+// UAbilitySystemComponent::ClientEndAbility(AbilityToEnd, ActivationInfo) RPC
+// bunch (FieldNetIndex=21 on USWAbilitySystemComponent, verified against
+// 0x8e35420 / 0x8e05b80 / 0x8e057e8) so instant server-completed abilities
+// such as GA_ItemEquip, GA_ItemSeen, and GA_ItemFavourite transition back to
+// inactive on the owning client and can be re-activated immediately.
+func BuildASCClientEndAbilityBunch(chIndex, chSeq uint32, ascGUID uint64, abilityHandle int32, pk PredictionKey) *Bunch {
+	pw := NewBitWriter(96)
+	// Param 0: FGameplayAbilitySpecHandle
+	if abilityHandle != 0 {
+		pw.WriteBit(1)
+		pw.WriteInt32(abilityHandle)
+	} else {
+		pw.WriteBit(0)
+	}
+	// Param 1: FGameplayAbilityActivationInfo (0x8e05b80, 3 flat fields under
+	// 1 top-level bHasData bit: EGameplayAbilityActivationMode 3-bit enum
+	// Confirmed=3, bool bCanBeEndedByOtherInstance=0, FPredictionKey).
+	pw.WriteBit(1)
+	pw.WriteBits(3, 3) // EGameplayAbilityActivationMode::Confirmed (3)
+	pw.WriteBit(0)     // bCanBeEndedByOtherInstance = false
+	WritePredictionKey(pw, pk)
+	return BuildSubobjectFieldBunch(chIndex, chSeq, nil, ascGUID, RPCASCClientEndAbility, ASCMaxNetFieldIndex, pw.Bytes(), pw.NumBits())
+}
+
 // ItemData models Spicewood FItemData (verified against FItemData::NetSerialize
 // 0x45ac070 and FItemProgression::NetSerialize 0x45abb60; ItemPower at +0x5c/+0x60
 // is IEEE 754 float32, verified in 0x523e484, 0x5249bc0, 0x524f8b0).

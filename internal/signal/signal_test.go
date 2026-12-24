@@ -176,6 +176,15 @@ func TestDuplicateLiveSocketRejected(t *testing.T) {
 	peer := dial(t, srv, "/ws/2222")
 	defer peer.c.Close()
 
+	// Wait until both sockets finish upgrade registration before testing forwarding/conflicts.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && r.Live() != 2 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if r.Live() != 2 {
+		t.Fatalf("expected 2 live sockets after dial, got %d", r.Live())
+	}
+
 	// Duplicate dial must fail with 409 Conflict.
 	if dup, status := dialRaw(t, srv, "/ws/1111"); status != http.StatusConflict || dup != nil {
 		t.Fatalf("expected 409 Conflict for duplicate live id, got status=%d client=%v", status, dup)

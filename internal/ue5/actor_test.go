@@ -827,6 +827,32 @@ func TestActivatableAbilitiesAndASCActivationRPC(t *testing.T) {
 	if !ack.Reliable || ack.ChIndex != 7 || ack.ChSequence != 11 {
 		t.Fatalf("unexpected ClientActivateAbilitySucceed bunch: %+v", ack)
 	}
+
+	// 3. ClientEndAbility round-trip check (FieldNetIndex=21, FGameplayAbilitySpecHandle + FGameplayAbilityActivationInfo).
+	endB := BuildASCClientEndAbilityBunch(7, 12, 1001, 14, PredictionKey{Current: 3})
+	if !endB.Reliable || endB.ChIndex != 7 || endB.ChSequence != 12 {
+		t.Fatalf("unexpected ClientEndAbility bunch: %+v", endB)
+	}
+	er := NewBitReader(endB.Data, endB.DataBits)
+	hasRep, _ := er.ReadBit()
+	isAct, _ := er.ReadBit()
+	subG, _ := er.ReadIntPacked64()
+	stably, _ := er.ReadBit()
+	blkBits, _ := er.ReadIntPacked()
+	fIdx, _ := er.ReadInt(ASCMaxNetFieldIndex)
+	pBits, _ := er.ReadIntPacked()
+	p0Has, _ := er.ReadBit()
+	p0H, _ := er.ReadInt32()
+	p1Has, _ := er.ReadBit()
+	actMode, _ := er.ReadBits(3)
+	canEnd, _ := er.ReadBit()
+	endPK, err := ReadPredictionKey(er)
+	if err != nil || hasRep != 0 || isAct != 0 || subG != 1001 || stably != 1 || blkBits == 0 ||
+		fIdx != RPCASCClientEndAbility || pBits == 0 || p0Has != 1 || p0H != 14 ||
+		p1Has != 1 || actMode != 3 || canEnd != 0 || endPK.Current != 3 || er.BitsLeft() != 0 {
+		t.Fatalf("ClientEndAbility layout mismatch: fIdx=%d h=%d mode=%d canEnd=%d pk=%+v left=%d err=%v",
+			fIdx, p0H, actMode, canEnd, endPK, er.BitsLeft(), err)
+	}
 }
 
 func TestInventoryManagerDynamicSubobjectWithCustomDelta(t *testing.T) {

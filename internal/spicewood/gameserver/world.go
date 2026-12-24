@@ -1513,6 +1513,14 @@ func (s *session) handleHeroSubobjectRPC(peer *cleanPeer, blk ue5.ActorContentBl
 					}
 				}
 			}
+			// End instant server-completed inventory abilities so the owning client
+			// clears IsActive() and can immediately re-trigger Equip/Unequip/Favourite/Seen.
+			if heroCh != 0 && ascGUID != 0 && (handle == abilityHandleItemEquip || handle == abilityHandleItemSeen || handle == abilityHandleItemFavourite) {
+				s.mu.Lock()
+				endSeq := peer.nextChSeqLocked(heroCh)
+				s.mu.Unlock()
+				s.sendBunch(peer, ue5.BuildASCClientEndAbilityBunch(heroCh, endSeq, ascGUID, handle, pk))
+			}
 		case ue5.RPCASCServerSetReplicatedTargetData, ue5.RPCASCServerEndAbility, ue5.RPCASCServerCancelAbility, ue5.RPCASCServerAbilityRPCBatch,
 			ue5.RPCASCServerSetInputPressed, ue5.RPCASCServerSetInputReleased:
 			s.broker.log.Debug("spicewood asc rpc c2s",
