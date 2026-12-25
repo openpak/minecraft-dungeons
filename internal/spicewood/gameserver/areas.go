@@ -48,7 +48,9 @@ var worldAreas = map[string]areaDefinition{
 		VoidZ:    3700,
 		ChestSpecs: []areaChestSpawn{
 			{Kind: lootKindFancyChest, DX: 220, DY: 180},
+			{Kind: lootKindWoodenChest, DX: -190, DY: -170},
 			{Kind: lootKindEmeraldPot, DX: -210, DY: 140},
+			{Kind: lootKindSpringStonePot, DX: 210, DY: -160},
 		},
 	},
 	"SW.Area.Plains.A1": {
@@ -252,6 +254,7 @@ func (s *session) teleportPeerToArea(peer *cleanPeer, areaTag string) bool {
 	peer.spawnPos = dest
 	peer.heroVel = ue5.Vec3{}
 	peer.heroMoveMode = ue5.MoveModeFlying
+	peer.stableWalkMoves = 0
 	peer.levelsVisSeen = true
 	peer.levelsVisAt = now
 	ch := peer.actorChByGUID[peer.heroGUID]

@@ -819,10 +819,28 @@ func (s *session) spawnPlayerInWorld(peer *cleanPeer) {
 	peer.activeAreaTag = loadedState.AreaTag
 	peer.activeQuestID = loadedState.ActiveQuestID
 	peer.completedQuests = append([]string(nil), loadedState.CompletedQuests...)
+	// Match retail AQuestRunner spawn selection (sub_55579d8): once CA00
+	// ("Escape from Squid Coast") is completed, spawn in Brave Haven
+	// (SW.Area.Town, inside SW.Region.Overworld) instead of the map-locked
+	// Camp tutorial island so the Overworld World Map & minimap unlock.
+	if hasCompletedQuestLocked(peer, "CA00") && (peer.activeAreaTag == "" || peer.activeAreaTag == "SW.Area.Camp") {
+		peer.activeAreaTag = "SW.Area.Town"
+	}
+	if peer.activeAreaTag == "" {
+		peer.activeAreaTag = "SW.Area.Camp"
+	}
+	if peer.activeQuestID == "" || hasCompletedQuestLocked(peer, peer.activeQuestID) ||
+		(peer.activeQuestID == "CA02" && !hasCompletedQuestLocked(peer, "CA01")) {
+		peer.activeQuestID = firstIncompleteQuestIDLocked(peer)
+	}
+	spawnBase := defaultOverworldSpawn
+	if def, ok := worldAreas[peer.activeAreaTag]; ok {
+		spawnBase = def.SpawnPos
+	}
 	peer.initialSpawnPos = ue5.Vec3{
-		X: defaultOverworldSpawn.X + float64(slot)*150,
-		Y: defaultOverworldSpawn.Y,
-		Z: defaultOverworldSpawn.Z,
+		X: spawnBase.X + float64(slot)*150,
+		Y: spawnBase.Y,
+		Z: spawnBase.Z,
 	}
 	peer.spawnPos = peer.initialSpawnPos
 	peer.heroRot = ue5.Rotator{Yaw: defaultOverworldYaw}
@@ -1500,7 +1518,7 @@ func (s *session) pulseInputUnlock(peer *cleanPeer) {
 
 		// Fallback: ensure world mobs & chests spawn if ServerMovePacked hasn't
 		// already triggered them after the Hero lands on streamed terrain.
-		time.AfterFunc(20*time.Second, func() {
+		time.AfterFunc(25*time.Second, func() {
 			select {
 			case <-s.stopCh:
 				return
@@ -1661,12 +1679,6 @@ func (s *session) handleServerMovePacked(peer *cleanPeer, rpc ue5.ActorRPC) {
 	voidZ := voidThresholdForArea(peer.activeAreaTag)
 	fellIntoVoid := mv.Location.Z < voidZ
 	leavingHold := !holdingForTerrain && mv.MovementMode == ue5.MoveModeFlying
-	// Wait until the Hero has actually landed on streamed terrain (MoveModeWalking
-	// above voidZ) before spawning world mobs & chests so enemy capsules never
-	// fall through unloaded World Partition floor cells.
-	spawnEntitiesNow := !holdingForTerrain && peer.levelsVisSeen && !peer.worldEntitiesSpawned &&
-		mv.MovementMode == ue5.MoveModeWalking && mv.Location.Z > voidZ+100
-
 	var correctMode uint8
 	needCorrection := false
 	if holdingForTerrain {
@@ -1682,6 +1694,19 @@ func (s *session) handleServerMovePacked(peer *cleanPeer, rpc ue5.ActorRPC) {
 		peer.heroVel = ue5.Vec3{}
 		peer.heroMoveMode = ue5.MoveModeWalking
 	}
+
+	// Wait until the Hero has stood steadily on streamed terrain (15 consecutive
+	// uncorrected MoveModeWalking frames with |vz| < 60 cm/s above voidZ) before
+	// spawning NPCs, chests, pots, and mobs so capsules never fall through
+	// still-streaming World Partition floor cells right after leavingHold.
+	if !holdingForTerrain && peer.levelsVisSeen && !needCorrection &&
+		mv.MovementMode == ue5.MoveModeWalking && mv.Location.Z > voidZ+100 &&
+		vel.Z > -60 && vel.Z < 60 {
+		peer.stableWalkMoves++
+	} else {
+		peer.stableWalkMoves = 0
+	}
+	spawnEntitiesNow := !peer.worldEntitiesSpawned && peer.stableWalkMoves >= 15
 
 	shouldBroadcast := moveCount == 1 || mv.MovementMode != prevMode || now.Sub(peer.lastMoveBroadcast) >= moveBroadcastInterval
 	var targets []struct {

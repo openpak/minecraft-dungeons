@@ -33,14 +33,14 @@ var worldQuests = []questDefinition{
 		XPReward: 100, EmeraldReward: 50, SpringReward: 3, DropRare: true,
 	},
 	{
-		ID: "CA02", LibraryIndex: 1, RootTaskIndex: 49, TaskIndex: 28, Title: "The Silence in Little Howl",
-		AreaTag: "SW.Area.Camp", TargetChests: 1,
-		XPReward: 60, EmeraldReward: 35, SpringReward: 2,
+		ID: "CA01", LibraryIndex: 0, RootTaskIndex: 27, TaskIndex: 0, Title: "The Illagers from the Rift",
+		AreaTag: "SW.Area.Town", TargetChests: 1,
+		XPReward: 160, EmeraldReward: 85, SpringReward: 4, DropRare: true,
 	},
 	{
-		ID: "CA01", LibraryIndex: 0, RootTaskIndex: 27, TaskIndex: 9, Title: "The Illagers from the Rift",
+		ID: "CA02", LibraryIndex: 1, RootTaskIndex: 49, TaskIndex: 28, Title: "The Silence in Little Howl",
 		AreaTag: "SW.Area.Plains.A1", TargetKills: 5,
-		XPReward: 160, EmeraldReward: 85, SpringReward: 4, DropRare: true,
+		XPReward: 140, EmeraldReward: 70, SpringReward: 3,
 	},
 	{
 		ID: "PLa2_S15_A", LibraryIndex: 32, RootTaskIndex: 746, SubGoalIndex: 736, TaskIndex: 734, Title: "Recycling Your Monstrosity",

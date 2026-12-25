@@ -480,6 +480,7 @@ type cleanPeer struct {
 	heroVel                       ue5.Vec3
 	heroMoveMode                  uint8
 	moveCount                     uint64
+	stableWalkMoves               int
 	lastMoveTS                    float32
 	lastMoveBroadcast             time.Time
 	levelsVisSeen                 bool

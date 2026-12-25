@@ -293,3 +293,27 @@ func TestReliableAckAndNakRetransmission(t *testing.T) {
 		t.Fatalf("expected 0 retransmits while peer is silent/hitching, got %d", hitchRetries)
 	}
 }
+
+func TestPostCA00SpawnsInTownAndTracksCA01(t *testing.T) {
+	s, p1, _ := newTestPvESession(t)
+	s.mu.Lock()
+	p1.completedQuests = []string{"CA00"}
+	p1.activeQuestID = ""
+	nextQ := firstIncompleteQuestIDLocked(p1)
+	p1.activeQuestID = nextQ
+	qEntries, tEntries, _, _ := s.buildQuestReplicationLocked()
+	s.mu.Unlock()
+
+	if nextQ != "CA01" {
+		t.Fatalf("expected CA01 as next quest after CA00, got %q", nextQ)
+	}
+	if qEntries[8].State != ue5.QuestStateCompleted {
+		t.Fatalf("expected CA00 (idx 8) Completed, got %+v", qEntries[8])
+	}
+	if qEntries[0].State != ue5.QuestStateActive {
+		t.Fatalf("expected CA01 (idx 0) Active, got %+v", qEntries[0])
+	}
+	if tEntries[27].State != ue5.QuestTaskStateActive || tEntries[0].State != ue5.QuestTaskStateActive {
+		t.Fatalf("expected CA01 root(27) & task(0) Active, got root=%+v task=%+v", tEntries[27], tEntries[0])
+	}
+}
