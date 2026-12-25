@@ -252,17 +252,18 @@ func (s *session) addMobLocked(arch mobArchetype, areaTag string, pos ue5.Vec3) 
 }
 
 // initWorldMobsLocked populates the initial Overworld Camp skirmish wave along
-// the open southern/eastern clearing outside the campfire safe zone at Z=6350
-// so capsules settle cleanly onto streamed Camp terrain.
+// the southern training clearing well outside aggro range (> 1200 cm) of the
+// campfire spawn and Camp NPC plaza at Z=6350 so idle players are not attacked
+// while browsing menus or vendors, while keeping training mobs a short walk away.
 func (s *session) initWorldMobsLocked() {
 	if len(s.mobs) > 0 {
 		return
 	}
 	cx, cy, cz := defaultOverworldSpawn.X, defaultOverworldSpawn.Y, 6350.0
-	s.addMobLocked(mobZombie, "SW.Area.Camp", ue5.Vec3{X: cx - 720, Y: cy - 120, Z: cz})
-	s.addMobLocked(mobZombie, "SW.Area.Camp", ue5.Vec3{X: cx - 860, Y: cy + 180, Z: cz})
-	s.addMobLocked(mobSkeleton, "SW.Area.Camp", ue5.Vec3{X: cx - 760, Y: cy + 360, Z: cz})
-	s.addMobLocked(mobSpider, "SW.Area.Camp", ue5.Vec3{X: cx - 640, Y: cy - 380, Z: cz})
+	s.addMobLocked(mobZombie, "SW.Area.Camp", ue5.Vec3{X: cx - 1080, Y: cy + 720, Z: cz})
+	s.addMobLocked(mobZombie, "SW.Area.Camp", ue5.Vec3{X: cx - 1220, Y: cy + 860, Z: cz})
+	s.addMobLocked(mobSkeleton, "SW.Area.Camp", ue5.Vec3{X: cx - 1140, Y: cy + 980, Z: cz})
+	s.addMobLocked(mobSpider, "SW.Area.Camp", ue5.Vec3{X: cx - 980, Y: cy + 900, Z: cz})
 }
 
 // replicateMobToPeer spawns mob as a RoleSimulatedProxy AMobCharacter on peer

@@ -88,30 +88,34 @@ func TestQuestAndTaskReplicationPayloads(t *testing.T) {
 		},
 		{ElementID: 2, QuestIdIndex: 0, State: QuestStateAvailable},
 	})
-	// Header: 1 + 4*32 = 129 bits;
-	// Item 1: 32 (ElementID) + 17 + 8 (IntPacked64(4)) + 3 (State) = 60 bits;
-	// Item 2: 32 (ElementID) + 17 = 49 bits -> 129 + 60 + 49 = 238 bits.
-	if qBits != 238 {
-		t.Fatalf("quest delta bits=%d want 238", qBits)
+	// Path A header: 1 + 4*32 = 129 bits;
+	// Item 1: 32 (ElementID) + 1 (bHasData) + 8 (Handle=1) + 17 + 8 (IntPacked64(4)) + 3 (State) + 8 (Handle=0) = 77 bits;
+	// Item 2: 32 (ElementID) + 1 (bHasData) + 8 (Handle=1) + 17 + 8 (Handle=0) = 66 bits -> 129 + 77 + 66 = 272 bits.
+	if qBits != 272 {
+		t.Fatalf("quest delta bits=%d want 272", qBits)
 	}
-	// Verify exact bit-level decode of PlayerSpecificQuestData (sub_488c348).
+	// Verify exact Path A bit-level decode of FQuestReplicationItem + PlayerSpecificQuestData (sub_488c348).
 	qr := NewBitReader(qPayload, qBits)
-	_, _ = qr.ReadBit() // Path B
+	pathA, _ := qr.ReadBit()
 	_, _ = qr.ReadInt32()
 	_, _ = qr.ReadInt32()
 	_, _ = qr.ReadInt32()
 	numChanged, _ := qr.ReadInt32()
 	elem1, _ := qr.ReadInt32()
+	hasData1, _ := qr.ReadBit()
+	h1, _ := qr.ReadIntPacked()
 	qIdx1, _ := qr.ReadBits(8)
 	qSt1, _ := qr.ReadBits(3)
 	_, _ = qr.ReadBits(2)
 	psCnt1, _ := qr.ReadBits(4)
 	psGUID1, err := qr.ReadIntPacked64()
 	psSt1, _ := qr.ReadBits(3)
-	if err != nil || numChanged != 2 || elem1 != 1 || qIdx1 != 8 || qSt1 != uint64(QuestStateActive) ||
+	hEnd1, _ := qr.ReadIntPacked()
+	if err != nil || pathA != 1 || numChanged != 2 || elem1 != 1 || hasData1 != 1 || h1 != 1 || hEnd1 != 0 ||
+		qIdx1 != 8 || qSt1 != uint64(QuestStateActive) ||
 		psCnt1 != 1 || psGUID1 != 4 || psSt1 != uint64(QuestStateActive) {
-		t.Fatalf("unexpected quest delta item 1: num=%d elem=%d idx=%d st=%d psCnt=%d psGUID=%d psSt=%d err=%v",
-			numChanged, elem1, qIdx1, qSt1, psCnt1, psGUID1, psSt1, err)
+		t.Fatalf("unexpected quest delta item 1: pathA=%d num=%d elem=%d hasData=%d h=%d hEnd=%d idx=%d st=%d psCnt=%d psGUID=%d psSt=%d err=%v",
+			pathA, numChanged, elem1, hasData1, h1, hEnd1, qIdx1, qSt1, psCnt1, psGUID1, psSt1, err)
 	}
 	b := BuildActorCustomDeltaBunch(9, 2, nil, FieldQuestRunnerReplicatedQuests, QuestRunnerMaxNetFieldIndex, qPayload, qBits)
 	blocks, err := ParseActorContentBlocks(b.Data, b.DataBits, false)
@@ -126,11 +130,29 @@ func TestQuestAndTaskReplicationPayloads(t *testing.T) {
 	tPayload, tBits := BuildTaskReplicationDeltaPayload(1, []TaskReplicationEntry{
 		{ElementID: 1, TaskIdIndex: 3, CompletedTaskCount: 2, State: QuestTaskStateActive},
 	})
-	// Header: 129 bits; per item: 32 + 27 = 59 bits -> 188 bits.
-	if tBits != 188 {
-		t.Fatalf("task delta bits=%d want 188", tBits)
+	// Path A header: 129 bits; per item: 32 + 1 + 8 + 27 + 8 = 76 bits -> 205 bits.
+	if tBits != 205 {
+		t.Fatalf("task delta bits=%d want 205", tBits)
 	}
-	_ = tPayload
+	tr := NewBitReader(tPayload, tBits)
+	tPathA, _ := tr.ReadBit()
+	_, _ = tr.ReadInt32()
+	_, _ = tr.ReadInt32()
+	_, _ = tr.ReadInt32()
+	tNum, _ := tr.ReadInt32()
+	tElem, _ := tr.ReadInt32()
+	tHasData, _ := tr.ReadBit()
+	tH1, _ := tr.ReadIntPacked()
+	tIdx, _ := tr.ReadBits(11)
+	tCnt, _ := tr.ReadBits(7)
+	tSt, _ := tr.ReadBits(2)
+	_, _ = tr.ReadBits(7)
+	tHEnd, err := tr.ReadIntPacked()
+	if err != nil || tPathA != 1 || tNum != 1 || tElem != 1 || tHasData != 1 || tH1 != 1 || tHEnd != 0 ||
+		tIdx != 3 || tCnt != 2 || tSt != uint64(QuestTaskStateActive) {
+		t.Fatalf("unexpected task delta decode: pathA=%d num=%d elem=%d hasData=%d h=%d hEnd=%d idx=%d cnt=%d st=%d err=%v",
+			tPathA, tNum, tElem, tHasData, tH1, tHEnd, tIdx, tCnt, tSt, err)
+	}
 
 	rw := NewRepWriter()
 	rw.WritePlayerFocusedQuests(RepQuestRunnerPlayerFocusedQuests, []FocusedQuestEntry{

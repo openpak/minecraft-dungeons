@@ -198,21 +198,36 @@ type QuestReplicationEntry struct {
 }
 
 // BuildQuestReplicationDeltaPayload encodes FQuestReplicationContainer::NetDeltaSerialize
-// (0x5474740 + FQuestReplicationItem::NetSerialize 0x54742cc + sub_488c348) using FastArray Path B.
+// (0x5474740 -> sub_54763d0 -> vtable_8b8dcb8::slot_6 0x2b33260 ->
+// FRepLayout::DeltaSerializeFastArrayProperty 0x30f07c0 -> FRepLayout::ReceiveProperties_r
+// 0x30e7830 -> FStructProperty::NetSerializeItem 0x45ff58 ->
+// FQuestReplicationItem::NetSerialize 0x54742cc + sub_488c348) using FastArray Path A.
+//
+// Path A (bSupportsFastArrayDeltaStructSerialization=1) is mandatory on Switch v1.2.2.0:
+// FQuestReplicationItem's raw C++ constructor (0x5478280, used on Path B) leaves
+// uint16 QuestIdIndex (+0x0c) uninitialized, causing FQuestReplicationItem::NetSerialize
+// (0x54742cc -> sub_4231770) to reject garbage >= 256 before reading Ar. Path A allocates
+// via FScriptArrayHelper::AddValues (0x3ff0f0) -> FStructProperty::InitializeValueInternal
+// (0x4608c0) -> UScriptStruct::InitializeStruct, which Memzeroes +0x0c to 0 first.
 func BuildQuestReplicationDeltaPayload(arrayRepKey int32, items []QuestReplicationEntry) ([]byte, int) {
-	w := NewBitWriter(128 + len(items)*80)
-	w.WriteBit(0)                    // bSupportsFastArrayDeltaStructSerialization = 0 (Path B)
-	w.WriteInt32(arrayRepKey)        // ArrayReplicationKey
-	w.WriteInt32(-1)                 // BaseReplicationKey (-1 = full sync)
-	w.WriteInt32(0)                  // NumDeletes
-	w.WriteInt32(int32(len(items)))  // NumChanged
+	w := NewBitWriter(128 + len(items)*96)
+	w.WriteBit(1)                   // bSupportsFastArrayDeltaStructSerialization = 1 (Path A)
+	w.WriteInt32(arrayRepKey)       // ArrayReplicationKey
+	w.WriteInt32(-1)                // BaseReplicationKey (-1 = full sync)
+	w.WriteInt32(0)                 // NumDeletes
+	w.WriteInt32(int32(len(items))) // NumChanged
 	for i, it := range items {
 		elemID := it.ElementID
 		if elemID <= 0 {
 			elemID = int32(i + 1)
 		}
 		w.WriteInt32(elemID)
-		// FQuestReplicationItem::NetSerialize (0x54742cc): 17 bits + per-player entries.
+		// FRepLayout::DeltaSerializeFastArrayProperty (0x30f07c0 L_30f100c):
+		// 1-bit bHasData=1, Handle=1 (single STRUCT_NetSerializeNative cmd for
+		// FQuestReplicationItem), FQuestReplicationItem::NetSerialize (0x54742cc),
+		// Handle=0 terminator.
+		w.WriteBit(1)      // bHasData = 1
+		w.WriteIntPacked(1) // Handle = 1
 		w.WriteBits(uint64(it.QuestIdIndex), 8)
 		w.WriteBits(uint64(it.State&0x7), 3)
 		w.WriteBit(0) // State bool flag 1
@@ -228,6 +243,7 @@ func BuildQuestReplicationDeltaPayload(arrayRepKey int32, items []QuestReplicati
 			w.WriteIntPacked64(it.PlayerStates[j].PlayerStateGUID)
 			w.WriteBits(uint64(it.PlayerStates[j].State&0x7), 3)
 		}
+		w.WriteIntPacked(0) // Handle = 0 (end of element)
 	}
 	return w.Bytes(), w.NumBits()
 }
@@ -242,10 +258,13 @@ type TaskReplicationEntry struct {
 }
 
 // BuildTaskReplicationDeltaPayload encodes FTaskReplicationContainer::NetDeltaSerialize
-// (FTaskReplicationItem::NetSerialize 0x5481620) using FastArray Path B.
+// (0x5481bc4 -> Path A FRepLayout::DeltaSerializeFastArrayProperty 0x30f07c0 ->
+// FTaskReplicationItem::NetSerialize 0x5481620). Path A is mandatory for the same
+// reason as ReplicatedQuests: raw C++ ctor 0x5484c50 leaves TaskIdIndex (+0x0c)
+// uninitialized, causing sub_4231890 (< 2048) to abort on Path B.
 func BuildTaskReplicationDeltaPayload(arrayRepKey int32, items []TaskReplicationEntry) ([]byte, int) {
-	w := NewBitWriter(128 + len(items)*64)
-	w.WriteBit(0)                   // Path B
+	w := NewBitWriter(128 + len(items)*80)
+	w.WriteBit(1)                   // bSupportsFastArrayDeltaStructSerialization = 1 (Path A)
 	w.WriteInt32(arrayRepKey)       // ArrayReplicationKey
 	w.WriteInt32(-1)                // BaseReplicationKey (-1 = full sync)
 	w.WriteInt32(0)                 // NumDeletes
@@ -256,6 +275,8 @@ func BuildTaskReplicationDeltaPayload(arrayRepKey int32, items []TaskReplication
 			elemID = int32(i + 1)
 		}
 		w.WriteInt32(elemID)
+		w.WriteBit(1)      // bHasData = 1
+		w.WriteIntPacked(1) // Handle = 1 (FTaskReplicationItem NetSerialize cmd)
 		// FTaskReplicationItem::NetSerialize (0x5481620): 27 bits when TagContainerCount=0.
 		w.WriteBits(uint64(it.TaskIdIndex&0x7ff), 11)
 		w.WriteBits(uint64(it.CompletedTaskCount&0x7f), 7)
@@ -263,6 +284,7 @@ func BuildTaskReplicationDeltaPayload(arrayRepKey int32, items []TaskReplication
 		w.WriteBit(0)     // flag 1
 		w.WriteBit(0)     // flag 2
 		w.WriteBits(0, 5) // TaskTagContainers count = 0
+		w.WriteIntPacked(0) // Handle = 0 (end of element)
 	}
 	return w.Bytes(), w.NumBits()
 }
